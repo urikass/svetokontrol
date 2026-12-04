@@ -2,11 +2,22 @@
 # В коде константы не хардкодятся — все параметры берутся отсюда.
 
 [paths]
+# Относительные пути автоматически разрешаются от корня репозитория (работает на Windows и macOS!)
 tar_path = 'C:\kantcode\2026_11_25_15_09_40_Большая разовая выгрузка (часть 5 из 6).tar'
-tar_index_csv = 'C:\Users\olesa\.gemini\antigravity\scratch\kantkod\tar_index.csv'
-db_path = 'C:\Users\olesa\.gemini\antigravity\scratch\kantkod\svetokontrol\data\svetokontrol.db'
-evidence_dir = 'C:\Users\olesa\.gemini\antigravity\scratch\kantkod\svetokontrol\data\evidence'
-acts_dir = 'C:\Users\olesa\.gemini\antigravity\scratch\kantkod\svetokontrol\data\acts'
+tar_index_csv = '../tar_index.csv'
+db_path = 'data/svetokontrol.db'
+evidence_dir = 'data/evidence'
+acts_dir = 'data/acts'
+
+[gigachat]
+# Выбранный 2-й уровень ИИ (российский стек Сбера): разбор загруженного ТЗ (.docx/.txt) + верификация спорных фото
+enabled = true
+model = "GigaChat-2-Pro"
+scope = "GIGACHAT_API_PERS"
+verify_ssl_certs = false
+# Ключ передаётся через переменную окружения GIGACHAT_CREDENTIALS (в git не хранится!)
+use_for_tz_parsing = true
+use_for_disputed_vision = true
 
 [location]
 city = "Калининград"
@@ -157,8 +168,8 @@ points_per_camera_assumed = 4
 repair_deadline_days = 2
 cb_key_rate = 0.16 # ключевая ставка ЦБ РФ (настраивается в UI/API)
 penalty_44fz_divisor = 300.0
-# Потенциал штрафа ПП РФ № 1042 (для контракта 500 млн – 1 млрд = 2%, или этап 10–50 млн = 5%)
-pp1042_contract_rate = 0.02
+# Потенциал штрафа ПП РФ № 1042 (п. 3: для контракта 500 млн – 1 млрд = 0,4% [пп. «д»]; для этапа 3–50 млн = 5% [пп. «б»])
+pp1042_contract_rate = 0.004
 pp1042_monthly_stage_rub = 33500000.0
 pp1042_monthly_stage_rate = 0.05
 
@@ -172,13 +183,14 @@ daytime_interval_factor = 0.50
 pole_spacing_m = 30.0
 new_pole_cost_rub = 150000.0
 
-# Затраты системы «Светоконтроль» (5 800 камер, 4 кадра/сутки, 1 сервер On-Premise)
+# Затраты системы «Светоконтроль» (~5 800 камер АПК БГ, опрос раз в 2 ч в ночное время ≈ 6 кадров/сутки, 1 сервер On-Premise)
 city_cameras_total = 5800
-frames_per_camera_day = 4
-system_capex_rub = 250000.0
+frames_per_camera_day = 6
+system_capex_rub = 450000.0
 amortization_years = 3.0
-system_opex_rub_year = 300000.0
-cloud_opex_rub_year = 150000.0
+# Реалистичный OPEX: сопровождение/администрирование + GigaChat API на 1–2% спорных фото и разбор ТЗ
+system_opex_rub_year = 1200000.0
+cloud_opex_rub_year = 900000.0
 
 # Справочник 10 площадок + 2 одиночных камер из архива (часть 5 из 6)
 [sites.CENTRALPARK]

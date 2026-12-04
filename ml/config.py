@@ -12,7 +12,15 @@ DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config" / "settings.toml"
 
 def load_config(path: pathlib.Path | str = DEFAULT_CONFIG_PATH) -> dict[str, Any]:
     with open(path, "rb") as f:
-        return tomllib.load(f)
+        cfg = tomllib.load(f)
+    # Относительные пути в [paths] разрешаем от PROJECT_ROOT (кроссплатформенно: Windows и macOS)
+    paths = cfg.get("paths")
+    if isinstance(paths, dict):
+        for key in ("db_path", "evidence_dir", "acts_dir", "tar_index_csv"):
+            val = paths.get(key)
+            if isinstance(val, str) and val and not pathlib.Path(val).is_absolute():
+                paths[key] = str((PROJECT_ROOT / val).resolve())
+    return cfg
 
 
 def camera_id_to_key(camera_id: str) -> str:

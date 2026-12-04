@@ -30,7 +30,8 @@ def calc_outage_financials(
     )
     overdue = max(0, int(nights_count) - deadline)
     underpayment = round(overdue * max(1, int(points_affected)) * c_point_day, 2)
-    penalty = round((1.0 / divisor) * key_rate * underpayment * overdue, 2)
+    # Линейный расчёт пени по ч. 7 ст. 34 44-ФЗ без квадрата просрочки (underpayment уже пропорционален overdue)
+    penalty = round((1.0 / divisor) * key_rate * underpayment, 2)
     return overdue, underpayment, penalty
 
 
@@ -242,8 +243,8 @@ def compute_economics_summary(
         "annual_effect_extrapolated_rub": ext_annual,
         "payback_months_extrapolated": payback,
         "disclaimer": (
-            "Показатели observed рассчитаны по камерам архива; показатели extrapolated — модельная годовая оценка "
-            "на всю сеть города (40 000 светоточек). Для юридического выставления пеней по ст. 34 44-ФЗ в бою "
-            "используется ежедневный опрос 4 стоп-кадра/сутки."
+            "Показатели observed рассчитаны по камерам архива (для разовых снимков длительность 7 ночей — моделирование); "
+            "показатели extrapolated — модельная годовая оценка на всю сеть города (~36–40 тыс. светоточек). "
+            "В боевом режиме используется опрос раз в 2 часа в ночное время (~6 кадров/сутки) с перепроверкой."
         ),
     }

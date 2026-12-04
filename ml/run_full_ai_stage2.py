@@ -604,13 +604,14 @@ def run_stage2(samples_per_camera: int = 5) -> dict[str, Any]:
             )
 
             if site_has_network and severe_outage:
-                # Оборудованная улица/площадь (соседние камеры с работающими фонарями), но здесь темно -> отказ светильников (Карман 1!)
+                # Оборудованная улица/площадь (соседние камеры с работающими фонарями), но здесь темно -> подозрение на отказ
                 itype = "lamp_outage"
-                est_nights = 7  # консервативная расчётная оценка для месячного аудита (прозрачно помечена в details)
+                est_nights = 7  # МОДЕЛИРОВАНИЕ простоя (в архиве разовый снимок ~10 мин, не многосуточный ряд)
                 pts_aff = 2 if lr.lamp_blobs_count == 0 else 1
                 ov_days, u_rub, p_rub = calc_outage_financials(est_nights, pts_aff, eco_cfg)
                 sev = "critical" if risk >= 35.0 or lr.d_frame >= 0.70 else "high"
-                summary_txt = f"Неработающее освещение на оборудованной площадке ({lr.verdict_ru})"
+                conf = "high" if item["distinct_nights"] >= 2 else "low"
+                summary_txt = f"Подозрение на отказ освещения (по 1 снимку; 7 ночей — моделирование): {lr.verdict_ru}"
             else:
                 # Хронически тёмный тротуар / парковая дорожка -> Карман 3 (приоритет установки новых опор)
                 itype = "chronic_dark"
@@ -618,6 +619,7 @@ def run_stage2(samples_per_camera: int = 5) -> dict[str, Any]:
                 pts_aff = 1
                 ov_days, u_rub, p_rub = 0, 0.0, 0.0
                 sev = "critical" if risk >= 45.0 else ("high" if lr.d_frame >= 0.65 else "medium")
+                conf = "medium"
                 summary_txt = lr.verdict_ru
 
             cur = conn.execute(
@@ -628,7 +630,7 @@ def run_stage2(samples_per_camera: int = 5) -> dict[str, Any]:
                     risk_score, d_value, u0_value, traffic_value,
                     underpayment_rub, penalty_44fz_rub, after_frame_id, summary, details_json
                 )
-                VALUES (?, ?, ?, ?, ?, 'open', ?, 'medium', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     itype,
@@ -637,6 +639,7 @@ def run_stage2(samples_per_camera: int = 5) -> dict[str, Any]:
                     c["zone_id"],
                     c["jurisdiction"],
                     sev,
+                    conf,
                     osd.iso_str,
                     est_nights,
                     ov_days,
@@ -654,6 +657,8 @@ def run_stage2(samples_per_camera: int = 5) -> dict[str, Any]:
                             "verdict_code": lr.verdict_code,
                             "explanation": lr.explanation_ru,
                             "regime_reason": item["regime_reason"],
+                            "is_simulated_duration": itype == "lamp_outage" and item["distinct_nights"] < 2,
+                            "detection_basis": "multi_night_series" if item["distinct_nights"] >= 2 else "single_snapshot_site_context",
                             "mask_source": mask_obj.source if mask_obj else "fallback_bottom55",
                             "mask_coverage": mask_obj.coverage_share if mask_obj else 0.50,
                             "persons_mean": p_mean,
