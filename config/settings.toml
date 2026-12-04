@@ -1,0 +1,254 @@
+# «Светоконтроль» — единый конфиг всех путей, порогов CV, норм ГОСТ и экономики.
+# В коде константы не хардкодятся — все параметры берутся отсюда.
+
+[paths]
+tar_path = 'C:\kantcode\2026_11_25_15_09_40_Большая разовая выгрузка (часть 5 из 6).tar'
+tar_index_csv = 'C:\Users\olesa\.gemini\antigravity\scratch\kantkod\tar_index.csv'
+db_path = 'C:\Users\olesa\.gemini\antigravity\scratch\kantkod\svetokontrol\data\svetokontrol.db'
+evidence_dir = 'C:\Users\olesa\.gemini\antigravity\scratch\kantkod\svetokontrol\data\evidence'
+acts_dir = 'C:\Users\olesa\.gemini\antigravity\scratch\kantkod\svetokontrol\data\acts'
+
+[location]
+city = "Калининград"
+lat = 54.7104
+lon = 20.4522
+timezone = "Europe/Kaliningrad"
+upload_year = 2026
+
+[pipeline]
+scout_frames_per_camera = 24
+work_width = 960
+evidence_max_width = 1280
+evidence_jpeg_quality = 85
+cadence_hours = 2.0
+workers = 6
+
+[regime]
+ir_chroma_max = 3.0
+night_p50_max = 0.28
+night_p995_min = 0.94
+sun_day_min_deg = 3.0
+sun_night_max_deg = -6.0
+sun_consistency_min = 0.90
+
+[series]
+min_valid_frames = 3
+min_nights_timeseries = 7
+night_start_hour = 15
+night_end_hour = 9
+
+[qc]
+min_file_bytes = 10240
+black_mean_max = 0.012
+black_std_max = 0.008
+blank_mean_min = 0.98
+blur_ratio_min = 0.25
+blur_min_frames = 5
+dhash_same_max_hamming = 4
+frozen_mad_max = 0.00196 # 0.5 / 255
+frozen_min_hours = 1.0
+camera_fault_share_min = 0.50
+
+[metrics]
+luminaire_clip_y = 0.98
+dark_pixel_ratio = 0.40
+emin_percentile = 5.0
+blob_y_min = 0.94
+blob_area_min_px = 20
+blob_area_max_px = 5000
+blob_circularity_min = 0.30
+fallback_bottom_fraction = 0.55
+
+[deficit_weights]
+ir_unlit = 0.25 # применяется ТОЛЬКО если ИК-кадр перепроверен и lamp_blobs == 0
+u0 = 0.45
+dark_share = 0.30
+dark_share_baseline = 0.20
+
+[traffic]
+model_name = "yolo11n.pt"
+imgsz = 960
+conf_min = 0.35
+evening_start_hour = 17
+evening_end_hour = 23
+use_fp16 = true
+
+[risk]
+base_share = 0.30
+traffic_share = 0.70
+
+[risk.location_weight]
+street = 1.2
+sidewalk = 1.2
+plaza = 1.1
+embankment = 1.0
+park = 0.8
+yard = 0.8
+unknown = 1.0
+
+# ГОСТ Р 55706-2023 и СП 52.13330 (табл. 7.21)
+[gost.P1]
+name = "Площадки у крупных общественных объектов"
+e_mean_lux = 20.0
+u0_min = 0.30
+
+[gost.P2]
+name = "Главные пешеходные улицы, площади, остановки, детские площадки"
+e_mean_lux = 10.0
+u0_min = 0.30
+
+[gost.P3]
+name = "Пешеходные улицы, главные входы в парки"
+e_mean_lux = 6.0
+u0_min = 0.20
+
+[gost.P4]
+name = "Тротуары, отделённые от проезжей части; подходы к домам и школам"
+e_mean_lux = 4.0
+u0_min = 0.20
+u0_min_adjacent_road = 0.30
+
+[gost.P5]
+name = "Второстепенные проезды, боковые аллеи общегородских парков"
+e_mean_lux = 2.0
+u0_min = 0.10
+
+[gost.P6]
+name = "Боковые аллеи районных парков"
+e_mean_lux = 1.0
+u0_min = 0.10
+
+[gost.ROAD]
+name = "Проезжая часть улиц и дорог"
+e_mean_lux = 10.0
+u0_min = 0.40
+
+[zones.default_class]
+street = "P4"
+sidewalk = "P4"
+plaza = "P2"
+embankment = "P3"
+park = "P5"
+yard = "P5"
+unknown = "P4"
+
+[incidents]
+chronic_dark_d_min = 0.50
+chronic_dark_ir_share_min = 0.60
+chronic_dark_close_d_max = 0.35
+baseline_nights = 7
+baseline_min_nights = 3
+outage_e_ratio_max = 0.60
+outage_ir_night_min = 0.50
+outage_ir_baseline_max = 0.20
+outage_confirm_nights = 2
+line_outage_site_share_min = 0.50
+daytime_sun_min_deg = 3.0
+daytime_local_contrast_min = 1.60
+
+[economics]
+# Карман 1: Контракт МКУ «Калининградская служба заказчика» (01.08.2026 – 31.12.2028)
+contract_price_rub = 989000000.0
+contract_start = "2026-08-01"
+contract_end = "2028-12-31"
+contract_days = 884
+n_points_city = 40000
+points_per_camera_assumed = 4
+repair_deadline_days = 2
+cb_key_rate = 0.16 # ключевая ставка ЦБ РФ (настраивается в UI/API)
+penalty_44fz_divisor = 300.0
+# Потенциал штрафа ПП РФ № 1042 (для контракта 500 млн – 1 млрд = 2%, или этап 10–50 млн = 5%)
+pp1042_contract_rate = 0.02
+pp1042_monthly_stage_rub = 33500000.0
+pp1042_monthly_stage_rate = 0.05
+
+# Карман 2: Прямой договор мэрии с «Янтарьэнергосбыт»
+tariff_day_rub_kwh = 7.48
+tariff_night_rub_kwh = 5.98
+lamp_kw = 0.10
+daytime_interval_factor = 0.50
+
+# Карман 3: Капремонт / доосвещение тёмных тротуаров
+pole_spacing_m = 30.0
+new_pole_cost_rub = 150000.0
+
+# Затраты системы «Светоконтроль» (5 800 камер, 4 кадра/сутки, 1 сервер On-Premise)
+city_cameras_total = 5800
+frames_per_camera_day = 4
+system_capex_rub = 250000.0
+amortization_years = 3.0
+system_opex_rub_year = 300000.0
+cloud_opex_rub_year = 150000.0
+
+# Справочник 10 площадок + 2 одиночных камер из архива (часть 5 из 6)
+[sites.CENTRALPARK]
+display_name = "Центральный парк"
+location_type = "park"
+jurisdiction = "municipal"
+default_gost_class = "P3"
+
+[sites.UYJNIYPARK]
+display_name = "Южный парк"
+location_type = "park"
+jurisdiction = "municipal"
+default_gost_class = "P3"
+
+[sites.ASHMANPARK]
+display_name = "Парк им. Макса Ашманна"
+location_type = "park"
+jurisdiction = "municipal"
+default_gost_class = "P3"
+
+[sites.NABEREJNAYA]
+display_name = "Набережная"
+location_type = "embankment"
+jurisdiction = "municipal"
+default_gost_class = "P3"
+
+[sites.SOVETSKAYA12P]
+display_name = "Советский пр-т / ул. Советская, 12П"
+location_type = "street"
+jurisdiction = "municipal"
+default_gost_class = "P4"
+
+[sites.CHERNYAHOVSKOGO]
+display_name = "Ул. Черняховского"
+location_type = "street"
+jurisdiction = "municipal"
+default_gost_class = "P2"
+
+[sites.MOSKOVSKAYA9]
+display_name = "Московский пр-т, 9"
+location_type = "street"
+jurisdiction = "municipal"
+default_gost_class = "P4"
+
+[sites.VOKZALNAYA5]
+display_name = "Ул. Вокзальная, 5"
+location_type = "street"
+jurisdiction = "municipal"
+default_gost_class = "P4"
+
+[sites.POBEDI32]
+display_name = "Пр-т Победы, 32"
+location_type = "street"
+jurisdiction = "municipal"
+default_gost_class = "P4"
+
+[sites.DVORSERV]
+display_name = "Двор-Сервис (требует уточнения баланса)"
+location_type = "yard"
+jurisdiction = "unknown"
+default_gost_class = "P4"
+
+[sites.761]
+display_name = "Камера 761 (площадка)"
+location_type = "plaza"
+jurisdiction = "municipal"
+default_gost_class = "P2"
+
+[sites.762]
+display_name = "Камера 762"
+location_type = "unknown"
+jurisdiction = "municipal"
+default_gost_class = "P4"

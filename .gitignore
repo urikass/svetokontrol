@@ -1,0 +1,28 @@
+# Данные и тяжёлые файлы (НЕ пушить в Git!)
+data/
+*.db
+*.db-wal
+*.db-shm
+*.tar
+*.pt
+*.jpeg
+*.jpg
+*.png
+!docs/*.png
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Frontend / Node
+node_modules/
+dist/
+.vite/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
