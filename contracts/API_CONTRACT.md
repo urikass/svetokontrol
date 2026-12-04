@@ -195,6 +195,27 @@
 ### `POST /api/v1/check-photo`
 Живая проверка любого загруженного фото (`multipart/form-data`, для теста жюри / фото из группы «Освещение города»): прогон через 4 локальные нейросети + фильтр дождя/водяных знаков + опциональная верификация GigaChat Vision → возвращает JSON с вердиктом и готовую карточку-визуализацию (в т.ч. режим `street` или `architectural` подсветки).
 
+### 7.1. Реализованные маршруты Этапа 3 (backend/app/main.py)
+| Метод | Путь | Назначение |
+|---|---|---|
+| POST | `/api/v1/tz/parse` | multipart `file` (.docx/.txt) или form `text` → `TzParseResponse` (parser `gigachat`/`rules`, extracted, effective_rules, quotes) |
+| POST | `/api/v1/tz/apply` | `{profile_id, overrides?}` → активирует профиль, пересчитывает `deadline_at` → `{rules, retimed_incidents}` |
+| POST | `/api/v1/tz/manual` | `{rules, name?}` — ручной ввод параметров ТЗ (вкл. `recheck_hours`), сразу применяется |
+| POST | `/api/v1/tz/reset` | вернуться к `[tz_default]` |
+| GET | `/api/v1/tz` | `TzStateResponse` (активные правила, история профилей) |
+| GET | `/api/v1/tz/sample` | демо-фрагмент ТЗ (txt) |
+| POST | `/api/v1/lifecycle/start` | подтверждение серией кадров (фильтр фар) → постановка на контроль, 1 уведомление `notify` только по подтверждённым |
+| POST | `/api/v1/incidents/recheck` | `{until_next?: bool, advance_hours?}` — прыжок к следующей вечерней проверке или сдвиг демо-часов → `RecheckResponse` |
+| POST | `/api/v1/incidents/{id}/observation` | `{observation: "lit"/"dark"/null}` — ручная перепроверка оператора |
+| GET | `/api/v1/lifecycle?status=` | `LifecycleResponse` (stats + items + recheck_log) |
+| POST | `/api/v1/lifecycle/reset` | сброс демо-часов и уведомлений |
+| GET | `/api/v1/stats/reaction` | `ReactionStats` |
+| POST | `/api/v1/check-photo` | multipart `file`, `gost_class`, `mode` (ai/fast), `use_gigachat` → `PhotoCheckResponse` + `card_url` |
+| GET | `/api/v1/checks/{name}`, `/api/v1/tests/{name}` | карточки проверок / my_tests |
+| GET | `/api/v1/health` | `{ai_available, gigachat_available}` |
+
+Уникальность уведомлений гарантирована индексом `notifications(incident_id, kind)`.
+
 ---
 
 ## 8. Ошибки (единый формат)

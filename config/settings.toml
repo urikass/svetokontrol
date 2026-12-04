@@ -8,6 +8,9 @@ tar_index_csv = '../tar_index.csv'
 db_path = 'data/svetokontrol.db'
 evidence_dir = 'data/evidence'
 acts_dir = 'data/acts'
+checks_dir = 'data/checks'
+uploads_dir = 'data/uploads'
+my_tests_dir = 'data/my_tests'
 
 [gigachat]
 # Выбранный 2-й уровень ИИ (российский стек Сбера): разбор загруженного ТЗ (.docx/.txt) + верификация спорных фото
@@ -18,6 +21,67 @@ verify_ssl_certs = false
 # Ключ передаётся через переменную окружения GIGACHAT_CREDENTIALS (в git не хранится!)
 use_for_tz_parsing = true
 use_for_disputed_vision = true
+oauth_url = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
+api_url = "https://gigachat.devices.sberbank.ru/api/v1"
+timeout_sec = 60.0
+temperature = 0.1
+tz_max_chars = 60000
+
+[lifecycle]
+# Жизненный цикл инцидента (этап 3, после 3-й консультации): обнаружили → ПОДТВЕРДИЛИ серией кадров →
+# 1 уведомление → повторная проверка СЛЕДУЮЩИМ ВЕЧЕРОМ (лампу меняют днём: для замены обесточивают всю линию) → итог.
+# Интервал повторной проверки задаётся в правилах ТЗ (recheck_hours) и может меняться по требованию заказчика.
+demo_step_hours = 1.0                 # шаг демо-часов при прокрутке «+1 сутки / +3 суток»
+stale_overdue_days = 3                # претензия, просроченная на столько суток, подсвечивается красным и поднимается наверх
+sim_start = "2026-11-26T18:00:00"    # старт демо-часов (архив — разовый снимок, многосуточного ряда нет)
+contractor_types = ["lamp_outage", "line_outage", "daytime_burning"]
+plan_types = ["chronic_dark"]          # не подрядчику, а в план доосвещения (Карман 3)
+# Моделирование исхода перепроверки (ПОМЕЧАЕТСЯ is_simulated): через сколько часов подрядчик «чинит»
+sim_repair_hours_min = 6.0
+sim_repair_hours_max = 110.0
+sim_never_repaired_share = 0.15        # доля инцидентов, которые за демо не чинят вовсе
+sim_seed = 42
+
+[confirmation]
+# Подтверждение инцидента серией кадров до уведомления подрядчика (фильтр фар, вспышек, разовых засветов).
+# В бою: samples_planned выборок по frames_per_sample кадров с шагом sample_step_sec. В пилоте — 5 кадров из
+# архивной серии камеры (~3 мин между кадрами), уже обработанных полным ИИ-прогоном.
+samples_planned = 3
+frames_per_sample = 5
+sample_step_sec = 15
+min_valid_frames = 3                  # сколько «чистых» кадров нужно для подтверждения
+glare_p995_jump = 0.20                # кадр с пиком яркости выше медианы серии на столько — засвет (фары)
+glare_mean_jump_ratio = 0.60          # или средняя яркость отличается от медианы серии больше чем на 60%
+stable_mean_cv_max = 0.35             # разброс средней яркости чистых кадров (CV) — иначе «нестабильно»
+
+# ТЗ по умолчанию (пока не загружено реальное ТЗ контракта). Значения — ориентир из типовых ТЗ, НЕ из ТЗ Калининграда.
+[tz_default]
+burning_norm = 0.95
+recheck_hours = 24.0                  # повторная проверка инцидента, ч (рекомендуем 24 — следующим вечером)
+line_outage_hours = 24.0
+key_rate = 0.16
+penalty_divisor = 300.0
+pp1042_rate = 0.004
+
+[[tz_default.deadlines]]
+category = "Магистральные улицы, проспекты, пешеходные переходы"
+hours = 24.0
+applies_to = ["ROAD", "P1", "P2"]
+
+[[tz_default.deadlines]]
+category = "Улицы, тротуары, подходы к домам и школам"
+hours = 48.0
+applies_to = ["P3", "P4"]
+
+[[tz_default.deadlines]]
+category = "Парки, скверы, боковые аллеи"
+hours = 72.0
+applies_to = ["P5", "P6"]
+
+[[tz_default.deadlines]]
+category = "Архитектурная и праздничная подсветка"
+hours = 72.0
+applies_to = ["ARCH"]
 
 [location]
 city = "Калининград"

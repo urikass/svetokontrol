@@ -1,0 +1,5 @@
+@import "tailwindcss";
+
+:root { color-scheme: dark; }
+body { font-family: Inter, "Segoe UI", Arial, sans-serif; }
+.num { font-variant-numeric: tabular-nums; }

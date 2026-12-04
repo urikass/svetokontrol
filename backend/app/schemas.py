@@ -320,3 +320,75 @@ class ActSummary(BaseModel):
     xlsx_url: Optional[str] = None
     notes: Optional[str] = None
     created_at: str
+
+
+# ---------- Этап 3: жизненный цикл, ТЗ, проверка фото (синхронно с schema.sql и api.ts) ----------
+
+LifecycleStatus = Literal["unconfirmed", "notified", "claim", "resolved_on_time", "resolved_overdue"]
+TzParser = Literal["default", "rules", "gigachat", "manual"]
+
+
+class TzDeadline(BaseModel):
+    category: str
+    hours: float
+    applies_to: list[str]
+
+
+class TzRules(BaseModel):
+    burning_norm: float
+    recheck_hours: float = 24.0
+    line_outage_hours: float
+    key_rate: float
+    penalty_divisor: float
+    pp1042_rate: float
+    deadlines: list[TzDeadline]
+    contract_price_rub: Optional[float] = None
+    period_start: Optional[str] = None
+    period_end: Optional[str] = None
+
+
+class TzApplyRequest(BaseModel):
+    profile_id: int
+    overrides: Optional[dict[str, Any]] = None
+
+
+class RecheckRequest(BaseModel):
+    advance_hours: Optional[float] = None
+    steps: int = 1
+    until_next: bool = False
+
+
+class TzManualRequest(BaseModel):
+    rules: dict[str, Any]
+    name: Optional[str] = None
+
+
+class ObservationRequest(BaseModel):
+    observation: Optional[Literal["lit", "dark"]] = None
+
+
+class ReactionStats(BaseModel):
+    sim_now: str
+    is_night: bool
+    incidents_on_control: int
+    unconfirmed: int = 0
+    glare_frames_excluded: int = 0
+    recheck_hours: float = 24.0
+    next_check_at: Optional[str] = None
+    stale_claims: int = 0
+    active: int
+    resolved_total: int
+    resolved_on_time: int
+    resolved_overdue: int
+    on_time_share: Optional[float] = None
+    active_claims: int
+    mttr_hours: Optional[float] = None
+    burning_share_observed: float
+    burning_norm: float
+    points_observed: int
+    notifications_sent: dict[str, int]
+    duplicates_suppressed: int
+    rechecks_done: int
+    claims_underpayment_rub: float
+    claims_penalty_rub: float
+    is_simulated: bool = True
