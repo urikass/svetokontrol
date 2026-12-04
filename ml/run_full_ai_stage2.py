@@ -260,21 +260,21 @@ def run_stage2(samples_per_camera: int = 5) -> dict[str, Any]:
         med_bgr = item["med_bgr"]
         mask_res = segment_walkable_surface(med_bgr)
 
-        # Прогоняем YOLO11n по 3 кадрам серии (начало, середина, конец ~10 мин), чтобы получить честный средний поток людей!
+        # Прогоняем YOLO11n по 3 сырым кадрам для честного потока пешеходов,
+        # а из маски медианного кадра вычитаем ТОЛЬКО стоящие авто на самом med_bgr (проехавшие медиана уже стёрла!)
         dec = item["decoded"]
         yolo_frames = [dec[0][1], dec[len(dec) // 2][1], dec[-1][1]] if len(dec) >= 3 else [dec[0][1]]
         p_counts = []
         rep_traffic: TrafficResult | None = None
-        all_veh_boxes = []
         for yf in yolo_frames:
             tr = detect_persons_and_vehicles(yf, cfg)
             p_counts.append(tr.persons_count)
-            all_veh_boxes.extend(tr.vehicle_boxes)
             if rep_traffic is None or tr.persons_count > rep_traffic.persons_count:
                 rep_traffic = tr
 
+        med_traffic = detect_persons_and_vehicles(med_bgr, cfg)
         clean_mask = mask_res.ground_mask.copy()
-        for x1, y1, x2, y2, _ in all_veh_boxes:
+        for x1, y1, x2, y2, _ in med_traffic.vehicle_boxes:
             clean_mask[max(0, y1) : y2, max(0, x1) : x2] = 0
         if int(clean_mask.sum()) < 200:
             clean_mask = mask_res.ground_mask

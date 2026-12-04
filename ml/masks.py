@@ -49,8 +49,8 @@ def _get_segformer():
     return _SEG_PROCESSOR, _SEG_MODEL, _SEG_DEVICE
 
 
-def segment_walkable_surface(bgr: np.ndarray, min_coverage: float = 0.06) -> MaskResult:
-    """Возвращает попиксельную маску тротуара/плитки/дороги от SegFormer (с безопасным fallback)."""
+def segment_walkable_surface(bgr: np.ndarray, min_coverage: float = 0.18) -> MaskResult:
+    """Возвращает попиксельную маску тротуара/плитки/дороги от SegFormer (с очисткой клякс и безопасным fallback)."""
     h, w = bgr.shape[:2]
     processor, model, device = _get_segformer()
 
@@ -73,10 +73,20 @@ def segment_walkable_surface(bgr: np.ndarray, min_coverage: float = 0.06) -> Mas
     ground[: int(h * 0.20), :] = 0
     ground[int(h * 0.95) :, :] = 0
 
-    # Морфологическая очистка мелких шумовых пятен
-    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
-    ground = cv2.morphologyEx(ground, cv2.MORPH_OPEN, k)
-    ground = cv2.morphologyEx(ground, cv2.MORPH_CLOSE, k)
+    # Морфологическая очистка мелких шумовых пятен и заделка внутренних дыр
+    k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
+    k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (23, 23))
+    ground = cv2.morphologyEx(ground, cv2.MORPH_OPEN, k_open)
+    ground = cv2.morphologyEx(ground, cv2.MORPH_CLOSE, k_close)
+
+    # Убираем мелкие разрозненные островки-кляксы (< 2% площади кадра)
+    total_px = float(h * w)
+    num_lbl, lbl_map, stats, _ = cv2.connectedComponentsWithStats(ground, connectivity=8)
+    cleaned = np.zeros_like(ground)
+    for i in range(1, num_lbl):
+        if stats[i, cv2.CC_STAT_AREA] >= 0.02 * total_px:
+            cleaned[lbl_map == i] = 1
+    ground = cleaned
 
     cov = float(ground.mean())
     class_shares = {
@@ -87,9 +97,15 @@ def segment_walkable_surface(bgr: np.ndarray, min_coverage: float = 0.06) -> Mas
     }
 
     if cov < min_coverage:
-        # На глухой темноте (света 0) даже нейросеть видит черноту — откатываемся на нижние 55%
+        # На глухой темноте (без дневного кадра) SegFormer цепляется только за белую разметку —
+        # вместо рваных «червяков» используем ровную базовую зону покрытия в нижней части кадра
         fb = np.zeros((h, w), dtype=np.uint8)
         fb[int(h * 0.45) : int(h * 0.94), int(w * 0.03) : int(w * 0.97)] = 1
-        return MaskResult(ground_mask=fb, source="fallback_bottom55", coverage_share=float(fb.mean()), class_shares=class_shares)
+        return MaskResult(
+            ground_mask=fb,
+            source="fallback_no_day_frame",
+            coverage_share=round(float(fb.mean()), 4),
+            class_shares=class_shares,
+        )
 
     return MaskResult(ground_mask=ground, source="segformer", coverage_share=round(cov, 4), class_shares=class_shares)

@@ -362,21 +362,22 @@ def analyze_lighting(
     far_black_share = float(np.mean(far_band < 0.012)) if far_band.size else 1.0
 
     # 1) Перепроверка ИК-режима (ИК != отсутствие света!)
+    # «Эффект фонарика» фиксируем ТОЛЬКО когда дальний план реально темнее ближнего (far_near_ratio <= 0.55)
     ir_flashlight_effect = False
     ir_has_working_lights = False
     if effective_is_ir:
-        if len(blobs) == 0 and (far_black_share >= 0.45 or far_near_ratio <= 0.35 or e_mean < 0.025):
+        if len(blobs) == 0 and far_near_ratio <= 0.55 and (far_black_share >= 0.40 or far_near_ratio <= 0.35):
             ir_flashlight_effect = True
         elif len(blobs) >= 1 and far_black_share < 0.40 and u0_img >= u0_norm * 0.75:
             ir_has_working_lights = True
 
-    # 2) Признак «ровной темноты без фонарей» (0 фонарей + темно или сильный шум вытянутой картинки)
+    # 2) Признак «ровной темноты без фонарей» (0 опор в ракурсе + темнота или высокий цифровой шум)
     flat_zero_light = (
         len(blobs) == 0
         and (
-            (e_mean < 0.018)
+            (e_mean < 0.022)
             or (e_mean < 0.05 and noise_sigma >= 2.2)
-            or (far_black_share >= 0.65 and e_mean < 0.04)
+            or (far_black_share >= 0.55 and e_mean < 0.045)
         )
     )
 
@@ -412,10 +413,10 @@ def analyze_lighting(
         )
     elif flat_zero_light:
         verdict_code = "flat_zero_light"
-        verdict_ru = "ДЕФИЦИТ: нет фонарей (темнота / шум)"
+        verdict_ru = "ДЕФИЦИТ (ИК): темнота на покрытии" if effective_is_ir else "ДЕФИЦИТ: нет фонарей (темнота / шум)"
         explanation_ru = (
-            f"0 видимых опор, низкая линейная яркость (E={e_mean:.3f}), шум матрицы={noise_sigma:.2f}, "
-            f"чернота дальнего плана={far_black_share*100:.0f}%."
+            f"Низкая линейная яркость покрытия (E={e_mean:.3f}), чернота вдали {far_black_share*100:.0f}%, "
+            f"шум матрицы={noise_sigma:.2f}, видимых опор в ракурсе: {len(blobs)}."
         )
     elif u0_img < u0_norm and dark_share >= 0.30:
         verdict_code = "uniformity_drop"
