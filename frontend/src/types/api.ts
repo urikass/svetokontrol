@@ -289,3 +289,226 @@ export interface ActSummary {
   notes: string | null;
   created_at: string;
 }
+
+// ---------- Этап 3: жизненный цикл, ТЗ, проверка фото (синхронно с schema.sql и schemas.py) ----------
+
+export type LifecycleStatus = "unconfirmed" | "notified" | "claim" | "resolved_on_time" | "resolved_overdue";
+export type TzParser = "default" | "rules" | "gigachat" | "manual";
+
+export interface TzDeadline {
+  category: string;
+  hours: number;
+  applies_to: string[]; // ROAD | P1..P6 | ARCH
+}
+
+export interface TzRules {
+  burning_norm: number;
+  recheck_hours: number; // повторная проверка инцидента, ч (рекомендуем 24 — следующим вечером)
+  line_outage_hours: number;
+  key_rate: number;
+  penalty_divisor: number;
+  pp1042_rate: number;
+  deadlines: TzDeadline[];
+  contract_price_rub?: number | null;
+  period_start?: string | null;
+  period_end?: string | null;
+}
+
+export interface TzParseResponse {
+  profile_id: number;
+  parser: TzParser;
+  gigachat_available: boolean;
+  error: string | null;
+  extracted: Partial<TzRules>;
+  effective_rules: TzRules;
+  found_fields: string[];
+  missing_fields: string[];
+  quotes: string[];
+  chars: number;
+}
+
+export interface TzProfile {
+  id: number;
+  name: string;
+  source_filename: string | null;
+  parser: TzParser;
+  is_active: number;
+  created_at: string;
+  rules: Partial<TzRules>;
+  quotes: string[];
+}
+
+export interface TzStateResponse {
+  active_profile_id: number | null;
+  rules: TzRules;
+  profiles: TzProfile[];
+  gigachat_available: boolean;
+}
+
+export interface NotificationItem {
+  id: number;
+  kind: "notify" | "claim";
+  sent_at: string;
+  recipient: string;
+  payload: {
+    kind: string;
+    incident_type: IncidentType;
+    address: string;
+    coordinates: [number, number] | null;
+    camera_id: string;
+    started_at: string;
+    deadline_at: string;
+    tz_category: string;
+    screenshot_url: string | null;
+    summary: string;
+    overdue_days?: number;
+  };
+}
+
+export interface ConfirmationFrame {
+  frame_id: number;
+  y_mean: number;
+  y_p995: number;
+  regime: string;
+  excluded: boolean;
+  reason: string | null;
+}
+
+export interface Confirmation {
+  status: "confirmed" | "unconfirmed";
+  plan: string;
+  source: string;
+  valid: number;
+  total: number;
+  glare: number;
+  cv?: number;
+  frames: ConfirmationFrame[];
+  note: string;
+}
+
+export interface LifecycleItem {
+  incident_id: number;
+  lifecycle_status: LifecycleStatus;
+  tz_category: string | null;
+  deadline_hours: number;
+  notified_at: string;
+  deadline_at: string;
+  rechecks_count: number;
+  last_recheck_at: string | null;
+  last_observation: "dark" | "lit" | null;
+  resolved_at: string | null;
+  reaction_hours: number | null;
+  overdue_days: number;
+  claim_opened_at: string | null;
+  underpayment_rub: number;
+  penalty_rub: number;
+  manual_observation: "dark" | "lit" | null;
+  sim_repair_hours: number | null;
+  is_simulated: number;
+  tz_profile_id: number | null;
+  next_check_at: string | null;
+  confirm_status: "confirmed" | "unconfirmed" | null;
+  confirmation: Confirmation;
+  is_stale: boolean;
+  incident_type: IncidentType;
+  camera_key: string;
+  camera_id: string | null;
+  site_code: string;
+  site_display_name: string | null;
+  summary: string;
+  points_affected: number;
+  severity: Severity;
+  risk_score: number;
+  evidence_url: string | null;
+  notifications: NotificationItem[];
+}
+
+export interface ReactionStats {
+  sim_now: string;
+  is_night: boolean;
+  incidents_on_control: number;
+  unconfirmed: number;
+  glare_frames_excluded: number;
+  recheck_hours: number;
+  next_check_at: string | null;
+  stale_claims: number;
+  active: number;
+  resolved_total: number;
+  resolved_on_time: number;
+  resolved_overdue: number;
+  on_time_share: number | null;
+  active_claims: number;
+  mttr_hours: number | null;
+  burning_share_observed: number;
+  burning_norm: number;
+  points_observed: number;
+  notifications_sent: Partial<Record<"notify" | "claim", number>>;
+  duplicates_suppressed: number;
+  rechecks_done: number;
+  claims_underpayment_rub: number;
+  claims_penalty_rub: number;
+  is_simulated: boolean;
+}
+
+export interface RecheckLogItem {
+  id: number;
+  sim_time: string;
+  is_night: number;
+  checked: number;
+  still_dark: number;
+  resolved: number;
+  new_claims: number;
+  new_notifications: number;
+  duplicates_suppressed: number;
+}
+
+export interface LifecycleResponse {
+  stats: ReactionStats;
+  items: LifecycleItem[];
+  recheck_log: RecheckLogItem[];
+}
+
+export interface RecheckResponse {
+  steps: number;
+  checked: number;
+  still_dark: number;
+  resolved: number;
+  new_claims: number;
+  new_notifications: number;
+  duplicates_suppressed: number;
+  check_rounds: number;
+  sim_now: string;
+  is_night: boolean;
+  next_check_at: string | null;
+  stats: ReactionStats;
+}
+
+export interface PhotoCheckResponse {
+  id: number;
+  mode: "ai" | "fast";
+  gost_class: string;
+  filename: string;
+  regime: string;
+  regime_reason?: string;
+  osd_time?: string | null;
+  mask_source?: string;
+  mask_coverage?: number;
+  persons?: number;
+  vehicles?: number;
+  clip_night_prob?: number;
+  qc_valid: boolean;
+  qc_flags: string[];
+  verdict_code: string;
+  verdict_ru: string;
+  explanation_ru: string;
+  u0_img: number;
+  u0_norm: number;
+  dark_share: number;
+  lamp_blobs: number;
+  d_frame: number;
+  is_ir: boolean;
+  far_black_share: number;
+  noise_sigma: number;
+  card_url: string;
+  gigachat: { available: boolean; used: boolean; verdict?: Record<string, unknown> | null; error?: string };
+}
