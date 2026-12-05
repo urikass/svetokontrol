@@ -457,15 +457,69 @@ def stats_reaction(conn: sqlite3.Connection = Depends(get_conn)) -> dict[str, An
 
 
 @app.post(f"{API}/check-photo")
-async def check_photo(file: UploadFile = File(...), gost_class: str = Form("P4"), mode: str = Form("ai"),
-                      use_gigachat: bool = Form(True), conn: sqlite3.Connection = Depends(get_conn)) -> dict[str, Any]:
+async def check_photo(
+    file: UploadFile = File(...),
+    gost_class: str = Form("P4"),
+    mode: str = Form("ai"),
+    use_gigachat: bool = Form(True),
+    deadline_seconds: float = Form(10.0),
+    street_name: Optional[str] = Form(None),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> dict[str, Any]:
     data = await file.read()
     if not data:
         raise HTTPException(422, "Пустой файл")
     try:
-        return photo.check(conn, file.filename or "photo.jpg", data, gost_class, mode, use_gigachat)
+        return photo.check(
+            conn,
+            file.filename or "photo.jpg",
+            data,
+            gost_class,
+            mode,
+            use_gigachat,
+            deadline_seconds=deadline_seconds,
+            street_name=street_name,
+        )
     except ValueError as e:
         raise HTTPException(422, str(e))
+
+
+@app.get(f"{API}/photo-incidents")
+def photo_incidents_list(conn: sqlite3.Connection = Depends(get_conn)) -> dict[str, Any]:
+    items = photo.refresh_photo_incidents(conn)
+    return {
+        "total": len(items),
+        "total_underpayment_rub": round(sum(float(x.get("underpayment_rub") or 0) for x in items), 2),
+        "total_penalty_rub": round(sum(float(x.get("penalty_rub") or 0) for x in items), 2),
+        "items": items,
+    }
+
+
+@app.delete(f"{API}/photo-incidents")
+def photo_incidents_clear(conn: sqlite3.Connection = Depends(get_conn)) -> dict[str, Any]:
+    return {"deleted": photo.clear_photo_incidents(conn)}
+
+
+@app.delete(f"{API}/photo-incidents/{{item_id}}")
+def photo_incidents_delete_one(item_id: int, conn: sqlite3.Connection = Depends(get_conn)) -> dict[str, Any]:
+    return {"deleted": photo.delete_photo_incident(conn, item_id)}
+
+
+@app.get(f"{API}/photo-incidents/export")
+def photo_incidents_export(format: str = "xlsx", conn: sqlite3.Connection = Depends(get_conn)) -> Response:
+    if format == "docx":
+        raw = photo.export_photo_incidents_docx(conn)
+        return Response(
+            content=raw,
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            headers={"Content-Disposition": 'attachment; filename="svetokontrol_photo_fines.docx"'},
+        )
+    raw = photo.export_photo_incidents_xlsx(conn)
+    return Response(
+        content=raw,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="svetokontrol_photo_fines.xlsx"'},
+    )
 
 
 @app.get(f"{API}/health")

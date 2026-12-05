@@ -11,9 +11,13 @@ export default function Acts() {
   const [pe, setPe] = useState(iso(last));
   const [dark, setDark] = useState(true);
   const [list, setList] = useState<any[]>([]);
+  const [photoStats, setPhotoStats] = useState<{ total: number; total_underpayment_rub: number; total_penalty_rub: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const onErr = useErr();
-  const load = () => api<any[]>("/acts").then(setList);
+  const load = () => {
+    api<any[]>("/acts").then(setList);
+    api<any>("/photo-incidents").then(setPhotoStats).catch(() => {});
+  };
   useEffect(() => { load(); }, []);
   const gen = async () => {
     setBusy(true);
@@ -48,6 +52,17 @@ export default function Acts() {
               </div>
             </div>
           ))}
+        </div>
+      </Card>
+      <Card title="Отдельный экспорт по загруженным фото (живая проверка)">
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <div>Объектов в отдельном журнале: <b>{photoStats?.total ?? 0}</b></div>
+          <div>Удержание: <b>{rub(photoStats?.total_underpayment_rub ?? 0, 2)}</b></div>
+          <div>Пени: <b>{rub(photoStats?.total_penalty_rub ?? 0, 2)}</b></div>
+          <div className="ml-auto flex gap-2">
+            <a href="/api/v1/photo-incidents/export?format=docx" className="rounded bg-sky-600 px-3 py-1.5 font-semibold text-white hover:bg-sky-500">DOCX (с фото ДО/ПОСЛЕ)</a>
+            <a href="/api/v1/photo-incidents/export?format=xlsx" className="rounded bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-500">XLSX (таблица штрафов)</a>
+          </div>
         </div>
       </Card>
     </div>

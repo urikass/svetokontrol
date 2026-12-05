@@ -99,6 +99,34 @@ CREATE TABLE IF NOT EXISTS photo_checks (
     card_path       TEXT,
     created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
 );
+
+CREATE TABLE IF NOT EXISTS photo_incidents (
+    id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+    street_key            TEXT    NOT NULL,
+    street_name           TEXT    NOT NULL,
+    gost_class            TEXT    NOT NULL DEFAULT 'P4',
+    status                TEXT    NOT NULL DEFAULT 'notified', -- notified | claim | resolved_on_time | resolved_overdue | ok
+    deadline_seconds      REAL    NOT NULL DEFAULT 10.0,
+    detected_at           TEXT    NOT NULL,
+    deadline_at           TEXT    NOT NULL,
+    last_checked_at       TEXT    NOT NULL,
+    resolved_at           TEXT,
+    reaction_seconds      REAL,
+    overdue_seconds       REAL    NOT NULL DEFAULT 0.0,
+    checks_count          INTEGER NOT NULL DEFAULT 1,
+    notifications_sent    INTEGER NOT NULL DEFAULT 1,
+    duplicates_suppressed INTEGER NOT NULL DEFAULT 0,
+    points_affected       INTEGER NOT NULL DEFAULT 1,
+    underpayment_rub      REAL    NOT NULL DEFAULT 0.0,
+    penalty_rub           REAL    NOT NULL DEFAULT 0.0,
+    first_verdict_ru      TEXT,
+    last_verdict_ru       TEXT,
+    first_card_path       TEXT,
+    last_card_path        TEXT,
+    notes                 TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_photo_inc_key ON photo_incidents(street_key, status);
 """
 
 
