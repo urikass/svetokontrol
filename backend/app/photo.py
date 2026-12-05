@@ -1,6 +1,6 @@
-"""Живая проверка любого фото (жюри / группа «Освещение города»): 4 локальные нейросети или быстрый OpenCV-режим,
-+ опционально GigaChat Vision + отдельная таблица photo_incidents с кастомным сроком исправления (в секундах/часах),
-автозакрытием при появлении света на том же объекте/имени файла и экспортом в DOCX/XLSX со штрафами."""
+"""Живая проверка любого фото в закрытом контуре (100% локально, без внешних облачных API):
+4 локальные нейросети («Подробный») или быстрый CV-режим («Быстрый»), авто-подбор ГОСТ-класса по объекту/настройкам,
+отдельная таблица photo_incidents с автозакрытием ДО→ПОСЛЕ и выгрузкой ведомости фактов (DOCX/XLSX)."""
 
 from __future__ import annotations
 
@@ -25,17 +25,96 @@ from .db import get_cfg, path_from_cfg
 from . import gigachat
 
 _LOCK = threading.Lock()
+_BUSY = False
 _AI_OK: bool | None = None
 
 OK_VERDICTS = {"day", "ok_lit", "ir_ok_lights_working", "lawn_skip_need_day_mask"}
 
 PHOTO_STATUS_RU = {
-    "notified": "Таймер идёт",
-    "claim": "Претензия (просрочен)",
-    "resolved_on_time": "Решён в срок",
-    "resolved_overdue": "Решён с просрочкой",
+    "notified": "В работе (срок идёт)",
+    "claim": "Просрочено (на комиссию)",
+    "resolved_on_time": "Выполнено в срок",
+    "resolved_overdue": "Выполнено с просрочкой",
     "ok": "Норма (без нарушений)",
 }
+
+MODE_LABEL_RU = {
+    "ai": "Подробный (локальный ИИ)",
+    "fast": "Быстрый",
+}
+
+
+def is_busy() -> bool:
+    return _BUSY
+
+
+def normalize_mode(mode: str | None) -> str:
+    m = (mode or "").strip().lower()
+    if m in ("fast", "quick", "light", "быстрый", "лёгкий", "легкий"):
+        return "fast"
+    return "ai"
+
+
+def get_app_settings(conn: sqlite3.Connection) -> dict[str, Any]:
+    """Глобальные настройки системы (задаются один раз в разделе «Настройки», а не на каждом фото)."""
+    cfg = get_cfg()
+    sec = cfg.get("security", {})
+    defaults: dict[str, Any] = {
+        "photo_mode": "fast" if normalize_mode(sec.get("default_photo_mode", "detailed")) == "fast" else "detailed",
+        "photo_deadline_seconds": float(sec.get("default_photo_deadline_seconds", 10.0)),
+        "auto_gost_by_camera": True,
+        "default_gost_class": "P4",
+        "closed_contour": bool(sec.get("closed_contour", True)),
+        "contour_label": str(sec.get("contour_label", "Закрытый контур · локальный ИИ")),
+    }
+    row = conn.execute("SELECT value FROM sim_state WHERE key = 'app_settings'").fetchone()
+    if row and row["value"]:
+        try:
+            saved = json.loads(row["value"])
+            if isinstance(saved, dict):
+                for k in ("photo_mode", "photo_deadline_seconds", "auto_gost_by_camera", "default_gost_class"):
+                    if k in saved and saved[k] is not None:
+                        defaults[k] = saved[k]
+        except json.JSONDecodeError:
+            pass
+    defaults["photo_deadline_seconds"] = max(1.0, float(defaults["photo_deadline_seconds"]))
+    return defaults
+
+
+def save_app_settings(conn: sqlite3.Connection, patch: dict[str, Any]) -> dict[str, Any]:
+    cur = get_app_settings(conn)
+    if "photo_mode" in patch and patch["photo_mode"] is not None:
+        cur["photo_mode"] = "fast" if normalize_mode(str(patch["photo_mode"])) == "fast" else "detailed"
+    if "photo_deadline_seconds" in patch and patch["photo_deadline_seconds"] is not None:
+        cur["photo_deadline_seconds"] = max(1.0, float(patch["photo_deadline_seconds"]))
+    if "auto_gost_by_camera" in patch and patch["auto_gost_by_camera"] is not None:
+        cur["auto_gost_by_camera"] = bool(patch["auto_gost_by_camera"])
+    if "default_gost_class" in patch and patch["default_gost_class"]:
+        g = str(patch["default_gost_class"]).strip().upper()
+        if g in ("P1", "P2", "P3", "P4", "P5", "P6", "ROAD"):
+            cur["default_gost_class"] = g
+    to_store = {k: cur[k] for k in ("photo_mode", "photo_deadline_seconds", "auto_gost_by_camera", "default_gost_class")}
+    conn.execute(
+        "INSERT OR REPLACE INTO sim_state (key, value) VALUES ('app_settings', ?)",
+        (json.dumps(to_store, ensure_ascii=False),),
+    )
+    conn.commit()
+    return cur
+
+
+def resolve_gost_class(conn: sqlite3.Connection, display_street: str, explicit_gost: str | None) -> str:
+    """Подбирает класс освещённости автоматически по камере/площадке или настройкам, чтобы оператор не учил ГОСТы."""
+    settings = get_app_settings(conn)
+    if explicit_gost and not settings.get("auto_gost_by_camera", True):
+        return explicit_gost
+    prefix = re.split(r"[#\s_\-]+", display_street.upper())[0]
+    if prefix:
+        row = conn.execute("SELECT default_gost_class FROM sites WHERE UPPER(site_code) = ?", (prefix,)).fetchone()
+        if row and row["default_gost_class"]:
+            return str(row["default_gost_class"])
+    if explicit_gost:
+        return explicit_gost
+    return str(settings.get("default_gost_class", "P4"))
 
 
 def ai_available() -> bool:
@@ -202,13 +281,13 @@ def _update_photo_incident(
                 new_status = "resolved_on_time"
                 ov_s, u_rub, p_rub = 0.0, 0.0, 0.0
                 note = f"Свет восстановлен в срок за {_fmt_duration(reaction_s)} (лимит {_fmt_duration(float(active['deadline_seconds']))})."
-                action = f"ИСПОЛНЕНО В СРОК: свет на «{display_name}» появился через {_fmt_duration(reaction_s)} (лимит {_fmt_duration(float(active['deadline_seconds']))}). Инцидент закрыт, штрафа нет."
+                action = f"ВЫПОЛНЕНО В СРОК: свет на «{display_name}» появился через {_fmt_duration(reaction_s)} (лимит {_fmt_duration(float(active['deadline_seconds']))}). Инцидент закрыт."
             else:
                 new_status = "resolved_overdue"
                 ov_s = round((now - deadline).total_seconds(), 2)
                 u_rub, p_rub, fine_note = _calc_fines(ov_s, float(active["deadline_seconds"]), int(active["points_affected"]), cfg)
                 note = f"Свет восстановлен с просрочкой (+{_fmt_duration(ov_s)}). {fine_note}"
-                action = f"ИСПОЛНЕНО С ПРОСРОЧКОЙ: свет на «{display_name}» появился через {_fmt_duration(reaction_s)} (+{_fmt_duration(ov_s)} сверх лимита). Зафиксированы санкции: {u_rub:.2f} ₽."
+                action = f"ВЫПОЛНЕНО С ПРОСРОЧКОЙ: свет на «{display_name}» появился через {_fmt_duration(reaction_s)} (+{_fmt_duration(ov_s)} сверх срока). Факт просрочки зафиксирован в ведомости для комиссии."
 
             conn.execute(
                 """UPDATE photo_incidents
@@ -228,7 +307,7 @@ def _update_photo_incident(
             ov_s = round((now - deadline).total_seconds(), 2)
             u_rub, p_rub, fine_note = _calc_fines(ov_s, float(active["deadline_seconds"]), int(active["points_affected"]), cfg)
             note = f"Повторная проверка: света всё ещё нет (дублей подавлено: {dups}). {fine_note}"
-            action = f"ПРЕТЕНЗИЯ (дубль уведомления подавлен): на «{display_name}» по-прежнему темно, срок истёк (+{_fmt_duration(ov_s)})."
+            action = f"ПРОСРОЧЕНО (дубль уведомления подавлен): на «{display_name}» по-прежнему темно, срок истёк (+{_fmt_duration(ov_s)}). Факт передан в ведомость для комиссии."
         else:
             new_status = "notified"
             ov_s, u_rub, p_rub = 0.0, 0.0, 0.0
@@ -280,25 +359,26 @@ def _update_photo_incident(
 
 
 def export_photo_incidents_xlsx(conn: sqlite3.Connection) -> bytes:
-    """Экспортирует отдельную таблицу проверенных фото со штрафами в XLSX."""
+    """Экспортирует отдельную ведомость фактов по проверенным фото в XLSX (без начисления штрафов/пеней)."""
     items = refresh_photo_incidents(conn)
     wb = Workbook()
     ws = wb.active
-    ws.title = "Проверенные фото и штрафы"
+    ws.title = "Факты проверок фото"
     head_fill = PatternFill("solid", fgColor="1E3A5F")
     head_font = Font(bold=True, color="FFFFFF", size=10)
-    total_fill = PatternFill("solid", fgColor="FEF3C7")
+    total_fill = PatternFill("solid", fgColor="E5E7EB")
+    ref_fill = PatternFill("solid", fgColor="F3F4F6")
 
-    ws.append(["«Светоконтроль» — Отдельная ведомость по загруженным фото и расчёт санкций (44-ФЗ)"])
+    ws.append(["«Светоконтроль» — Отдельная ведомость фактов исполнения работ по загруженным фото"])
     ws["A1"].font = Font(bold=True, size=13)
-    ws.append([f"Сформировано: {dt.datetime.now():%d.%m.%Y %H:%M:%S} | Записей: {len(items)}"])
+    ws.append([f"Сформировано: {dt.datetime.now():%d.%m.%Y %H:%M:%S} | Записей: {len(items)} | Программа фиксирует факты и время просрочки; удержания не начисляются автоматически."])
+    ws["A2"].font = Font(italic=True, color="4B5563")
     ws.append([])
 
     headers = [
-        "№", "Улица / Объект", "ГОСТ", "Дата/время обнаружения", "Срок исправления",
+        "№", "Улица / Объект", "Дата/время обнаружения", "Срок по настройкам",
         "Предельный срок", "Дата/время устранения", "Время реакции", "Просрочка",
-        "Проверок", "Дублей подавлено", "Статус", "Удержание (ст. 94), ₽",
-        "Пени (44-ФЗ), ₽", "Итого санкций, ₽", "Вердикт ДО", "Вердикт ПОСЛЕ", "Примечание",
+        "Проверок", "Дублей подавлено", "Статус работ", "Вердикт ДО", "Вердикт ПОСЛЕ", "Примечание",
     ]
     ws.append(headers)
     h_row = ws.max_row
@@ -310,35 +390,41 @@ def export_photo_incidents_xlsx(conn: sqlite3.Connection) -> bytes:
 
     tot_u = 0.0
     tot_p = 0.0
+    tot_ov_sec = 0.0
+    on_time_cnt = 0
+    overdue_cnt = 0
     for idx, it in enumerate(items, 1):
         u = float(it.get("underpayment_rub") or 0.0)
         p = float(it.get("penalty_rub") or 0.0)
+        ov_s = float(it.get("overdue_seconds") or 0.0)
         tot_u += u
         tot_p += p
+        tot_ov_sec += ov_s
+        if it.get("status") == "resolved_on_time":
+            on_time_cnt += 1
+        elif it.get("status") in ("claim", "resolved_overdue"):
+            overdue_cnt += 1
         ws.append([
             idx,
             it["street_name"],
-            it["gost_class"],
             it["detected_at"][:19].replace("T", " "),
             _fmt_duration(it["deadline_seconds"]),
             it["deadline_at"][:19].replace("T", " "),
             it["resolved_at"][:19].replace("T", " ") if it.get("resolved_at") else "—",
             _fmt_duration(it.get("reaction_seconds")),
-            _fmt_duration(it.get("overdue_seconds")) if (it.get("overdue_seconds") or 0) > 0 else "0",
+            _fmt_duration(ov_s) if ov_s > 0 else "0",
             it["checks_count"],
             it["duplicates_suppressed"],
             it["status_ru"],
-            round(u, 2),
-            round(p, 2),
-            round(u + p, 2),
             it.get("first_verdict_ru") or "—",
             it.get("last_verdict_ru") or "—",
             it.get("notes") or "",
         ])
 
     ws.append([
-        "", "ИТОГО", "", "", "", "", "", "", "", "", "", "",
-        round(tot_u, 2), round(tot_p, 2), round(tot_u + tot_p, 2), "", "", "",
+        "", "ИТОГО ПО РАБОТАМ", f"Записей: {len(items)}", "", "", "", "",
+        _fmt_duration(tot_ov_sec) if tot_ov_sec > 0 else "0", "", "",
+        f"В срок: {on_time_cnt} | Просрочено: {overdue_cnt}", "", "", "",
     ])
     t_row = ws.max_row
     for idx in range(1, len(headers) + 1):
@@ -346,7 +432,22 @@ def export_photo_incidents_xlsx(conn: sqlite3.Connection) -> bytes:
         c.fill = total_fill
         c.font = Font(bold=True)
 
-    widths = [5, 22, 8, 20, 14, 20, 20, 14, 14, 10, 12, 22, 16, 14, 16, 28, 28, 36]
+    potential_savings = round(tot_u + tot_p, 2)
+    ws.append([])
+    ws.append([
+        "",
+        "Справочно: возможная экономия при подтверждении просрочек комиссией (не является начислением штрафа/пени)",
+        "", "", "", "", "", "", "", "",
+        f"до {potential_savings:,.2f} ₽".replace(",", " ").replace(".", ","),
+        "", "", "",
+    ])
+    r_row = ws.max_row
+    for idx in range(1, len(headers) + 1):
+        c = ws.cell(r_row, idx)
+        c.fill = ref_fill
+        c.font = Font(italic=True, color="374151")
+
+    widths = [5, 24, 20, 16, 20, 20, 14, 15, 10, 12, 26, 28, 28, 38]
     for i, w in enumerate(widths, 1):
         ws.column_dimensions[get_column_letter(i)].width = w
 
@@ -356,7 +457,7 @@ def export_photo_incidents_xlsx(conn: sqlite3.Connection) -> bytes:
 
 
 def export_photo_incidents_docx(conn: sqlite3.Connection) -> bytes:
-    """Экспортирует отдельную таблицу проверенных фото в DOCX-акт со штрафами и фото ДО/ПОСЛЕ."""
+    """Экспортирует отдельную ведомость фактов по проверенным фото в DOCX с фото ДО/ПОСЛЕ (без начисления штрафов)."""
     items = refresh_photo_incidents(conn)
     checks_dir = path_from_cfg("checks_dir", "data/checks")
     doc = Document()
@@ -366,18 +467,19 @@ def export_photo_incidents_docx(conn: sqlite3.Connection) -> bytes:
     sec.left_margin = sec.right_margin = Cm(1.5)
     sec.top_margin = sec.bottom_margin = Cm(1.5)
 
-    h = doc.add_heading("АКТ-ВЕДОМОСТЬ ПО ПРОВЕРЕННЫМ ФОТОГРАФИЯМ (ОТДЕЛЬНЫЙ ЖУРНАЛ)", level=1)
+    h = doc.add_heading("ВЕДОМОСТЬ ФАКТОВ ПО ПРОВЕРЕННЫМ ФОТОГРАФИЯМ (ОТДЕЛЬНЫЙ ЖУРНАЛ)", level=1)
     for r in h.runs:
         r.font.name = "Arial"
     p0 = doc.add_paragraph(
-        f"Система «Светоконтроль» · Сформировано: {dt.datetime.now():%d.%m.%Y %H:%M:%S} · "
-        f"Объектов в журнале: {len(items)} (отдельно от основного архива 562 камер)."
+        f"Система «Светоконтроль» (закрытый контур) · Сформировано: {dt.datetime.now():%d.%m.%Y %H:%M:%S} · "
+        f"Объектов в журнале: {len(items)} (отдельно от основного архива камер). "
+        f"Программа фиксирует факты нарушений и время просрочки; решение об удержаниях принимается комиссией отдельным документом."
     )
-    p0.runs[0].font.size = Pt(9.5)
+    p0.runs[0].font.size = Pt(9)
 
     cols = [
         "№", "Улица / Объект", "Начало", "Срок", "Устранено",
-        "Реакция / Просрочка", "Статус", "Удержание, ₽", "Пени, ₽",
+        "Реакция / Просрочка", "Статус работ",
     ]
     tbl = doc.add_table(rows=1, cols=len(cols))
     tbl.style = "Table Grid"
@@ -388,13 +490,20 @@ def export_photo_incidents_docx(conn: sqlite3.Connection) -> bytes:
             run.bold = True
             run.font.size = Pt(8.5)
 
-    tot_u, tot_p = 0.0, 0.0
+    tot_u, tot_p, tot_ov_sec = 0.0, 0.0, 0.0
+    on_time_cnt, overdue_cnt = 0, 0
     for idx, it in enumerate(items, 1):
         u = float(it.get("underpayment_rub") or 0.0)
         p = float(it.get("penalty_rub") or 0.0)
+        ov_s = float(it.get("overdue_seconds") or 0.0)
         tot_u += u
         tot_p += p
-        ov_txt = f"проср. +{_fmt_duration(it.get('overdue_seconds'))}" if (it.get("overdue_seconds") or 0) > 0 else "в срок"
+        tot_ov_sec += ov_s
+        if it.get("status") == "resolved_on_time":
+            on_time_cnt += 1
+        elif it.get("status") in ("claim", "resolved_overdue"):
+            overdue_cnt += 1
+        ov_txt = f"проср. +{_fmt_duration(ov_s)}" if ov_s > 0 else "в срок"
         react_txt = f"{_fmt_duration(it.get('reaction_seconds'))} ({ov_txt})" if it.get("resolved_at") else ov_txt
         vals = [
             str(idx),
@@ -404,8 +513,6 @@ def export_photo_incidents_docx(conn: sqlite3.Connection) -> bytes:
             it["resolved_at"][:19].replace("T", " ") if it.get("resolved_at") else "—",
             react_txt,
             it["status_ru"],
-            f"{u:.2f}",
-            f"{p:.2f}",
         ]
         row = tbl.add_row().cells
         for i, v in enumerate(vals):
@@ -414,13 +521,23 @@ def export_photo_incidents_docx(conn: sqlite3.Connection) -> bytes:
                 run.font.size = Pt(8.5)
 
     tot_row = tbl.add_row().cells
-    tot_row[1].text = "ИТОГО"
-    tot_row[7].text = f"{tot_u:.2f}"
-    tot_row[8].text = f"{tot_p:.2f}"
-    for c_idx in (1, 7, 8):
+    tot_row[1].text = f"ИТОГО ({len(items)} записей)"
+    tot_row[5].text = f"Просрочка: {_fmt_duration(tot_ov_sec)}" if tot_ov_sec > 0 else "Просрочек нет"
+    tot_row[6].text = f"В срок: {on_time_cnt} · Проср.: {overdue_cnt}"
+    for c_idx in (1, 5, 6):
         for run in tot_row[c_idx].paragraphs[0].runs:
             run.bold = True
             run.font.size = Pt(9)
+
+    potential_savings = round(tot_u + tot_p, 2)
+    ref_p = doc.add_paragraph()
+    ref_r = ref_p.add_run(
+        f"Справочно: при подтверждении указанных просрочек комиссией ориентировочная возможная экономия "
+        f"может составить до {potential_savings:,.2f} ₽ ".replace(",", " ").replace(".", ",")
+        + "(расчёт справочный, программа не начисляет удержания и пени)."
+    )
+    ref_r.italic = True
+    ref_r.font.size = Pt(8.5)
 
     # Приложение с карточками ДО и ПОСЛЕ
     doc.add_heading("Фотоматериалы (ДО и ПОСЛЕ)", level=2)
@@ -446,17 +563,19 @@ def check(
     conn: sqlite3.Connection,
     filename: str,
     data: bytes,
-    gost_class: str,
-    mode: str,
-    use_gigachat: bool,
-    deadline_seconds: float = 10.0,
+    gost_class: str | None = None,
+    mode: str | None = None,
+    use_gigachat: bool = False,
+    deadline_seconds: float | None = None,
     street_name: str | None = None,
 ) -> dict[str, Any]:
+    global _BUSY
     from ml.check_photo import read_image_unicode
     from ml.lighting_core import analyze_lighting, check_frame_qc
     from ml.run_demo_audit import render_diagnostic_card
 
     cfg = get_cfg()
+    app_settings = get_app_settings(conn)
     up = path_from_cfg("uploads_dir", "data/uploads")
     out_dir = path_from_cfg("checks_dir", "data/checks")
     stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
@@ -466,33 +585,44 @@ def check(
     if bgr is None:
         raise ValueError("Не удалось декодировать изображение")
     card = out_dir / f"{stamp}_card.jpg"
-    use_ai = mode == "ai" and ai_available()
+
+    effective_mode = normalize_mode(mode or app_settings.get("photo_mode", "detailed"))
+    use_ai = effective_mode == "ai" and ai_available()
     _, display_street = _normalize_street(filename, street_name)
+    resolved_gost = resolve_gost_class(conn, display_street, gost_class)
+    effective_deadline = float(deadline_seconds) if deadline_seconds is not None else float(app_settings.get("photo_deadline_seconds", 10.0))
+
     result: dict[str, Any] = {
         "mode": "ai" if use_ai else "fast",
-        "gost_class": gost_class,
+        "mode_label_ru": MODE_LABEL_RU["ai" if use_ai else "fast"],
+        "gost_class": resolved_gost,
         "filename": filename,
         "street_name": display_street,
+        "closed_contour": bool(cfg.get("security", {}).get("closed_contour", True)),
     }
 
     with _LOCK:
-        if use_ai:
-            from ml.ai_pipeline import render_ai_diagnostic_card, run_full_ai_audit
-            audit = run_full_ai_audit(bgr, size, cfg, gost_class=gost_class)
-            res = audit.lighting
-            render_ai_diagnostic_card(bgr, audit, display_street, filename, gost_class, card)
-            result.update({
-                "regime": audit.final_regime, "regime_reason": audit.regime_reason,
-                "osd_time": audit.osd.iso_str, "mask_source": audit.mask.source,
-                "mask_coverage": audit.mask.coverage_share, "persons": audit.traffic.persons_count,
-                "vehicles": audit.traffic.vehicles_count, "qc_valid": audit.qc.is_valid, "qc_flags": audit.qc.fault_flags,
-                "clip_night_prob": round(float(audit.scene.night_prob), 3),
-            })
-        else:
-            qc = check_frame_qc(bgr, size, cfg)
-            res = analyze_lighting(bgr, qc, cfg, gost_class=gost_class)
-            render_diagnostic_card(bgr, res, display_street, filename, gost_class, card)
-            result.update({"regime": res.regime, "qc_valid": qc.is_valid, "qc_flags": qc.fault_flags})
+        _BUSY = True
+        try:
+            if use_ai:
+                from ml.ai_pipeline import render_ai_diagnostic_card, run_full_ai_audit
+                audit = run_full_ai_audit(bgr, size, cfg, gost_class=resolved_gost)
+                res = audit.lighting
+                render_ai_diagnostic_card(bgr, audit, display_street, filename, resolved_gost, card)
+                result.update({
+                    "regime": audit.final_regime, "regime_reason": audit.regime_reason,
+                    "osd_time": audit.osd.iso_str, "mask_source": audit.mask.source,
+                    "mask_coverage": audit.mask.coverage_share, "persons": audit.traffic.persons_count,
+                    "vehicles": audit.traffic.vehicles_count, "qc_valid": audit.qc.is_valid, "qc_flags": audit.qc.fault_flags,
+                    "clip_night_prob": round(float(audit.scene.night_prob), 3),
+                })
+            else:
+                qc = check_frame_qc(bgr, size, cfg)
+                res = analyze_lighting(bgr, qc, cfg, gost_class=resolved_gost)
+                render_diagnostic_card(bgr, res, display_street, filename, resolved_gost, card)
+                result.update({"regime": res.regime, "qc_valid": qc.is_valid, "qc_flags": qc.fault_flags})
+        finally:
+            _BUSY = False
 
     result.update({
         "verdict_code": res.verdict_code, "verdict_ru": res.verdict_ru, "explanation_ru": res.explanation_ru,
@@ -502,9 +632,10 @@ def check(
         "card_url": f"/api/v1/checks/{card.name}",
     })
 
+    # В закрытом контуре gigachat.available() == False, внешние вызовы гарантированно не выполняются
     result["gigachat"] = {"available": gigachat.available(), "used": False}
     gc_says_ok = False
-    if use_gigachat and gigachat.available() and cfg["gigachat"].get("use_for_disputed_vision", True):
+    if use_gigachat and gigachat.available() and cfg["gigachat"].get("use_for_disputed_vision", False):
         try:
             fid = gigachat.upload_image(src)
             v = gigachat.chat_json(gigachat.PHOTO_SYSTEM, "Оцени освещение на этом фото.", attachments=[fid] if fid else None)
@@ -516,19 +647,19 @@ def check(
 
     cur = conn.execute(
         "INSERT INTO photo_checks (original_name, mode, gost_class, verdict_code, verdict_ru, result_json, card_path) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (filename, result["mode"], gost_class, res.verdict_code, res.verdict_ru, json.dumps(result, ensure_ascii=False, default=str), card.name),
+        (filename, result["mode"], resolved_gost, res.verdict_code, res.verdict_ru, json.dumps(result, ensure_ascii=False, default=str), card.name),
     )
     conn.commit()
     result["id"] = cur.lastrowid
 
-    # Обновляем отдельную таблицу photo_incidents (для живого цикла ДО/ПОСЛЕ и экспорта со штрафами)
+    # Обновляем отдельную таблицу photo_incidents (живой цикл ДО/ПОСЛЕ и ведомость фактов)
     is_lit = (res.verdict_code in OK_VERDICTS) or gc_says_ok
     inc_item, inc_action = _update_photo_incident(
         conn=conn,
         filename=filename,
         street_name=street_name,
-        gost_class=gost_class,
-        deadline_seconds=deadline_seconds,
+        gost_class=resolved_gost,
+        deadline_seconds=effective_deadline,
         is_lit=is_lit,
         verdict_ru=res.verdict_ru,
         card_name=card.name,

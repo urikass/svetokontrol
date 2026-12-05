@@ -1,8 +1,9 @@
-"""Ежемесячный претензионный отчёт для МКУ «КСЗ» (DOCX + XLSX).
+"""Ежемесячный отчёт о фактах исполнения работ для МКУ «КСЗ» (DOCX + XLSX).
 
-Не логи, а юридически значимые поля по каждому инциденту на контроле: камера, адрес, тип, дата начала
-(уведомления подрядчика), предельный срок по ТЗ, дата устранения, дни просрочки, статус, суммы.
-В акт попадают ТОЛЬКО муниципальные зоны (jurisdiction = 'municipal').
+Фиксирует доказательную базу по каждому инциденту: камера, адрес, тип, время фиксации
+(уведомления подрядчика), предельный срок по ТЗ, время устранения, просрочка в часах и сутках, статус работ.
+Программа НЕ начисляет удержания и пени автоматически — возможная экономия приводится строго справочно
+для рассмотрения комиссией заказчика. В отчёт попадают ТОЛЬКО муниципальные зоны (jurisdiction = 'municipal').
 """
 
 from __future__ import annotations
@@ -26,10 +27,10 @@ from . import lifecycle, tz as tzmod
 
 STATUS_RU = {
     "unconfirmed": "Не подтверждено (повторная выборка)",
-    "notified": "В работе (таймер идёт)",
-    "claim": "Претензия (срок истёк)",
-    "resolved_on_time": "Устранено в срок",
-    "resolved_overdue": "Устранено с просрочкой",
+    "notified": "В работе (срок идёт)",
+    "claim": "Просрочено (на комиссию)",
+    "resolved_on_time": "Выполнено в срок",
+    "resolved_overdue": "Выполнено с просрочкой",
 }
 TYPE_RU = {
     "lamp_outage": "Подозрение на отказ светильников",
@@ -44,6 +45,28 @@ def _fmt_dt(s: str | None) -> str:
     if not s:
         return "—"
     return dt.datetime.strptime(s[:19], "%Y-%m-%dT%H:%M:%S").strftime("%d.%m.%Y %H:%M")
+
+
+def _overdue_hours(r: dict[str, Any], sim_now: str | None) -> float:
+    """Точная просрочка в часах: по дате устранения или по текущему времени проверки."""
+    dl_s = r.get("deadline_at")
+    if not dl_s:
+        return round(float(r.get("overdue_days") or 0) * 24.0, 1)
+    dl = dt.datetime.strptime(dl_s[:19], "%Y-%m-%dT%H:%M:%S")
+    end_s = r.get("resolved_at") or sim_now
+    if not end_s:
+        return round(float(r.get("overdue_days") or 0) * 24.0, 1)
+    end = dt.datetime.strptime(end_s[:19], "%Y-%m-%dT%H:%M:%S")
+    diff_h = max(0.0, (end - dl).total_seconds() / 3600.0)
+    if diff_h == 0.0 and (r.get("overdue_days") or 0) > 0:
+        return round(float(r["overdue_days"]) * 24.0, 1)
+    return round(diff_h, 1)
+
+
+def _fmt_overdue(hours: float, days: int) -> str:
+    if hours <= 0 and days <= 0:
+        return "0 ч (в срок)"
+    return f"{hours:.1f} ч ({days} сут.)".replace(".", ",")
 
 
 def _rub(v: float) -> str:
@@ -111,10 +134,12 @@ def get_act(conn: sqlite3.Connection, act_id: int) -> dict[str, Any]:
     r = conn.execute("SELECT * FROM acts WHERE id = ?", (act_id,)).fetchone()
     if not r:
         raise KeyError(act_id)
+    potential_savings = round(float(r["total_underpayment_rub"] or 0.0) + float(r["total_penalty_rub"] or 0.0), 2)
     return {
         "id": r["id"], "act_number": r["act_number"], "period_start": r["period_start"], "period_end": r["period_end"],
         "jurisdiction": r["jurisdiction"], "incidents_count": r["incidents_count"],
         "total_underpayment_rub": r["total_underpayment_rub"], "total_penalty_rub": r["total_penalty_rub"],
+        "potential_savings_ref_rub": potential_savings,
         "total_energy_loss_rub": r["total_energy_loss_rub"], "pp1042_potential_rub": r["pp1042_potential_rub"],
         "docx_url": f"/api/v1/acts/{r['id']}/download?format=docx", "xlsx_url": f"/api/v1/acts/{r['id']}/download?format=xlsx",
         "notes": r["notes"], "created_at": r["created_at"],
@@ -155,36 +180,42 @@ def _write_docx(path: pathlib.Path, act_number: str, req: dict[str, Any], data: 
     r = p.add_run("МКУ «Калининградская служба заказчика»\n")
     r.bold = True
     r.font.size = Pt(12)
-    p.add_run("Ежемесячный претензионный отчёт по контракту на содержание сетей наружного освещения").font.size = Pt(11)
+    p.add_run("Ежемесячный отчёт о фактах исполнения работ по содержанию наружного освещения").font.size = Pt(11)
     p = doc.add_paragraph()
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    r = p.add_run(f"№ {act_number} · период {req['period_start']} — {req['period_end']} · сформирован системой «Светоконтроль»")
+    r = p.add_run(f"№ {act_number} · период {req['period_start']} — {req['period_end']} · сформирован системой «Светоконтроль» (закрытый контур)")
     r.font.size = Pt(9)
 
     warn = doc.add_paragraph()
     wr = warn.add_run(
-        "Пилотный отчёт по архиву АПК «Безопасный город» (разовый снимок камер). Факт неисправности определён по кадру "
-        "(«подозрение на отказ»), ход устранения и перепроверки в пилоте МОДЕЛИРУЮТСЯ демо-часами. В боевом режиме каждая "
-        "строка подтверждается кадрами камеры «до/после» с отметкой времени. Перед выставлением претензии — проверка комиссией заказчика."
+        "Отчёт содержит фактические данные о выявленных нарушениях освещения и сроках их устранения для передачи на рассмотрение "
+        "комиссии заказчика. Программа НЕ начисляет удержания, штрафы и пени автоматически — решение о финансовых санкциях "
+        "выносится отдельным документом с учётом процедур, актов приёмки и возможных форс-мажорных обстоятельств. "
+        "В пилотном режиме ход устранения моделируется демо-часами по архиву АПК «Безопасный город»."
     )
     wr.italic = True
     wr.font.size = Pt(8)
     wr.font.color.rgb = RGBColor(0x99, 0x33, 0x00)
 
-    doc.add_heading("1. Сводка", level=2)
+    sim_now = stats.get("sim_now")
+    total_ov_hours = round(sum(_overdue_hours(r, sim_now) for r in rows), 1)
+    total_ov_days = sum(int(r.get("overdue_days") or 0) for r in rows)
+    potential_savings = round(total_u + total_p, 2)
+
+    doc.add_heading("1. Сводка по исполнению работ", level=2)
     summary = [
         ("Инцидентов на контроле (подтверждены серией кадров)", str(stats["incidents_on_control"])),
         ("Исключено кадров-засветов (фары, вспышки)", str(stats["glare_frames_excluded"])),
-        ("Повторная проверка", f"через {stats['recheck_hours']:.0f} ч (вечером, при включённом освещении)"),
-        ("Устранено в срок / с просрочкой", f"{stats['resolved_on_time']} / {stats['resolved_overdue']}"),
-        ("Активных претензий", str(stats["active_claims"])),
+        ("Интервал повторной проверки", f"через {stats['recheck_hours']:.0f} ч (в вечернее время при включённом освещении)"),
+        ("Выполнено в срок / выполнено с просрочкой", f"{stats['resolved_on_time']} / {stats['resolved_overdue']}"),
+        ("Не устранено в установленный срок (на комиссию)", str(stats["active_claims"])),
+        ("В работе (срок по ТЗ ещё не истёк)", str(stats["active"])),
+        ("Суммарная зафиксированная просрочка", _fmt_overdue(total_ov_hours, total_ov_days)),
         ("Среднее время устранения (MTTR)", f"{stats['mttr_hours']} ч" if stats["mttr_hours"] is not None else "—"),
         ("Доля горящих в зоне камер / норматив ТЗ", f"{stats['burning_share_observed']*100:.1f}% / {stats['burning_norm']*100:.0f}%"),
         ("Уведомлений подрядчику (1 на инцидент) / подавлено дублей", f"{stats['notifications_sent'].get('notify', 0)} / {stats['duplicates_suppressed']}"),
-        ("Удержание (ст. 94 44-ФЗ, оплата по факту)", _rub(total_u)),
-        ("Пени (ч. 7 ст. 34 44-ФЗ, 1/300 ключевой ставки)", _rub(total_p)),
-        ("Справочно: штраф ПП РФ № 1042 при системном нарушении (этап)", _rub(pp1042)),
-        ("Источник сроков", tz_src),
+        ("Источник контрольных сроков", tz_src),
+        ("Справочно: возможная экономия при рассмотрении комиссией", f"до {_rub(potential_savings)} (не является начислением удержания/пени)"),
     ]
     t = doc.add_table(rows=0, cols=2)
     t.style = "Light Grid Accent 1"
@@ -193,41 +224,54 @@ def _write_docx(path: pathlib.Path, act_number: str, req: dict[str, Any], data: 
         _cell(c[0], k, True, 9)
         _cell(c[1], v, False, 9)
 
-    doc.add_heading("2. Нарушения сроков и ход устранения", level=2)
-    head = ["№", "Камера", "Адрес / площадка", "Тип", "Категория ТЗ (срок)", "Начало (уведомление)",
-            "Предельный срок", "Устранено", "Просрочка, дн.", "Статус", "Удержание", "Пени"]
+    doc.add_heading("2. Факты нарушений сроков и ход устранения работ", level=2)
+    head = ["№", "Камера", "Адрес / площадка", "Тип события", "Срок по ТЗ", "Фиксация (уведомление)",
+            "Предельный срок", "Устранено", "Просрочка, ч (сут.)", "Статус работ"]
     t = doc.add_table(rows=1, cols=len(head))
     t.style = "Light Grid Accent 1"
     for i, h in enumerate(head):
         _cell(t.rows[0].cells[i], h, True, 7)
     for i, r in enumerate(rows, 1):
+        ov_h = _overdue_hours(r, sim_now)
         c = t.add_row().cells
         vals = [str(i), r.get("camera_id") or r["camera_key"], r.get("site_display_name") or r["site_code"],
-                TYPE_RU.get(r["incident_type"], r["incident_type"]), f"{r['tz_category']} ({r['deadline_hours']:.0f} ч)",
+                TYPE_RU.get(r["incident_type"], r["incident_type"]), f"{r['deadline_hours']:.0f} ч",
                 _fmt_dt(r["notified_at"]), _fmt_dt(r["deadline_at"]), _fmt_dt(r["resolved_at"]),
-                str(r["overdue_days"]), STATUS_RU.get(r["lifecycle_status"], r["lifecycle_status"]),
-                _rub(r["underpayment_rub"]), _rub(r["penalty_rub"])]
+                _fmt_overdue(ov_h, int(r.get("overdue_days") or 0)),
+                STATUS_RU.get(r["lifecycle_status"], r["lifecycle_status"])]
         for j, v in enumerate(vals):
             _cell(c[j], v, False, 7)
     c = t.add_row().cells
     _cell(c[0], "Итого", True, 8)
-    _cell(c[10], _rub(total_u), True, 8)
-    _cell(c[11], _rub(total_p), True, 8)
+    _cell(c[1], f"Объектов: {len(rows)}", True, 8)
+    _cell(c[8], _fmt_overdue(total_ov_hours, total_ov_days), True, 8)
+    _cell(c[9], f"В срок: {stats['resolved_on_time']} · Проср.: {stats['resolved_overdue'] + stats['active_claims']}", True, 7)
+
+    ref_p = doc.add_paragraph()
+    ref_r = ref_p.add_run(
+        f"Справочно (для оценки экономического эффекта комиссией): при подтверждении указанных фактов просрочки "
+        f"ориентировочная возможная экономия бюджета по контракту может составить до {_rub(potential_savings)} "
+        f"(в т.ч. без учёта возможных штрафов по ПП РФ № 1042 — до {_rub(pp1042)} при системном нарушении). "
+        f"Данная оценка носит исключительно информационный характер и не является платёжным или претензионным требованием."
+    )
+    ref_r.italic = True
+    ref_r.font.size = Pt(8)
 
     claims = [r for r in rows if r["lifecycle_status"] in ("claim", "resolved_overdue") and r.get("evidence_after_path")]
     if claims:
-        doc.add_heading("3. Фотофиксация по претензиям", level=2)
+        doc.add_heading("3. Фотофиксация по просроченным работам", level=2)
         ev_dir = path_from_cfg("evidence_dir", "data/evidence")
         for r in claims[:12]:
             f = ev_dir / r["evidence_after_path"]
             if not f.is_file():
                 continue
+            ov_h = _overdue_hours(r, sim_now)
             doc.add_paragraph(f"{r.get('camera_id') or r['camera_key']} · {r.get('site_display_name')} · "
-                              f"{STATUS_RU.get(r['lifecycle_status'])} · просрочка {r['overdue_days']} дн.").runs[0].font.size = Pt(9)
+                              f"{STATUS_RU.get(r['lifecycle_status'])} · просрочка {_fmt_overdue(ov_h, int(r.get('overdue_days') or 0))}").runs[0].font.size = Pt(9)
             doc.add_picture(str(f), width=Cm(16))
 
     if data["dark"]:
-        doc.add_heading("4. Приложение: хронически тёмные зоны (не претензия подрядчику, а план доосвещения — Карман 3)", level=2)
+        doc.add_heading("4. Приложение: хронически тёмные зоны (не нарушение подрядчика, а план доосвещения)", level=2)
         t = doc.add_table(rows=1, cols=5)
         t.style = "Light Grid Accent 1"
         for i, h in enumerate(["Ранг", "Камера", "Площадка", "Индекс риска R", "Вывод ИИ"]):
@@ -237,12 +281,11 @@ def _write_docx(path: pathlib.Path, act_number: str, req: dict[str, Any], data: 
             for j, v in enumerate([str(i), r.get("camera_id") or r["camera_key"], r.get("site") or "", f"{r['risk_score']:.1f}", r["summary"][:120]]):
                 _cell(c[j], v, False, 7)
 
-    doc.add_heading("Правовые основания", level=2)
+    doc.add_heading("Нормативная база алгоритма и порядок рассмотрения", level=2)
     for line in [
-        "Ст. 94 Федерального закона № 44-ФЗ — приёмка и оплата фактически оказанных услуг (удержание за неоказанные светоточко-сутки).",
-        f"Ч. 7 ст. 34 Федерального закона № 44-ФЗ — пеня 1/{rules.get('penalty_divisor', 300):.0f} ключевой ставки ЦБ РФ ({rules.get('key_rate', 0.16)*100:.2f}%) за каждый день просрочки.",
-        f"Постановление Правительства РФ № 1042 — штраф за ненадлежащее исполнение (п. 3: 0,4% для цены контракта 500 млн – 1 млрд ₽; для этапа 3–50 млн ₽ — 5%). Применяется решением заказчика, в итог не включён.",
-        "Окончательные суммы определяются заказчиком по условиям контракта и ТЗ; расчёт системы — информационный.",
+        "ГОСТ Р 55706-2023 и СП 52.13330 (табл. 7.21) — нормативы равномерности наружного освещения проезжей части и тротуаров (U0).",
+        "ГОСТ Р 50597-2017 (табл. 6.8) и техническое задание контракта — нормативные сроки устранения неисправностей и доля действующих светильников.",
+        "Настоящий отчёт фиксирует исключительно факты работы освещения и длительность просрочек. Решение о применении удержаний/санкций (ст. 94, ч. 7 ст. 34 44-ФЗ, ПП РФ № 1042) принимается комиссией заказчика отдельным документом.",
     ]:
         doc.add_paragraph(line, style="List Bullet").runs[0].font.size = Pt(8)
     doc.add_paragraph("\nОтветственный специалист МКУ «КСЗ»: ____________________ / ____________ /     «___» ____________ 20__ г.")
@@ -254,30 +297,55 @@ def _write_docx(path: pathlib.Path, act_number: str, req: dict[str, Any], data: 
 def _write_xlsx(path: pathlib.Path, act_number: str, req: dict[str, Any], data: dict[str, Any], total_u: float, total_p: float) -> None:
     wb = Workbook()
     ws = wb.active
-    ws.title = "Претензии"
+    ws.title = "Факты работ"
     hdr_fill = PatternFill("solid", fgColor="1F3864")
-    ws.append([f"Ежемесячный претензионный отчёт № {act_number} · {req['period_start']} — {req['period_end']} · МКУ «КСЗ»"])
+    ref_fill = PatternFill("solid", fgColor="F3F4F6")
+    ws.append([f"Отчёт о фактах исполнения работ № {act_number} · {req['period_start']} — {req['period_end']} · МКУ «КСЗ»"])
     ws["A1"].font = Font(bold=True, size=12)
-    ws.append(["Пилот: факт по кадру архива, ход устранения моделируется. Только муниципальные зоны."])
+    ws.append(["Программа фиксирует факты нарушений и часы просрочки. Удержания и пени не начисляются — решение принимает комиссия отдельным документом."])
     ws["A2"].font = Font(italic=True, color="993300")
-    head = ["№", "ID инцидента", "Камера", "Адрес / площадка", "Тип", "Категория ТЗ", "Срок по ТЗ, ч",
-            "Начало (уведомление)", "Предельный срок", "Устранено", "Время реакции, ч", "Просрочка, дн.",
-            "Статус", "Перепроверок", "Удержание, ₽", "Пени, ₽", "Скриншот"]
+    head = ["№", "ID инцидента", "Камера", "Адрес / площадка", "Тип события", "Категория ТЗ", "Срок по ТЗ, ч",
+            "Фиксация (уведомление)", "Предельный срок", "Устранено", "Время реакции, ч", "Просрочка, ч",
+            "Просрочка, дн.", "Статус работ", "Перепроверок", "Скриншот"]
     ws.append(head)
     for c in ws[3]:
         c.font = Font(bold=True, color="FFFFFF")
         c.fill = hdr_fill
         c.alignment = Alignment(wrap_text=True, vertical="center")
+    sim_now = data["stats"].get("sim_now")
+    total_ov_hours = 0.0
+    total_ov_days = 0
     for i, r in enumerate(data["rows"], 1):
+        ov_h = _overdue_hours(r, sim_now)
+        ov_d = int(r.get("overdue_days") or 0)
+        total_ov_hours += ov_h
+        total_ov_days += ov_d
         ws.append([i, r["incident_id"], r.get("camera_id") or r["camera_key"], r.get("site_display_name"),
                    TYPE_RU.get(r["incident_type"], r["incident_type"]), r["tz_category"], r["deadline_hours"],
                    _fmt_dt(r["notified_at"]), _fmt_dt(r["deadline_at"]), _fmt_dt(r["resolved_at"]), r["reaction_hours"],
-                   r["overdue_days"], STATUS_RU.get(r["lifecycle_status"]), r["rechecks_count"],
-                   round(r["underpayment_rub"], 2), round(r["penalty_rub"], 2), r.get("evidence_after_path") or ""])
+                   round(ov_h, 1), ov_d, STATUS_RU.get(r["lifecycle_status"]), r["rechecks_count"],
+                   r.get("evidence_after_path") or ""])
     ws.append([])
-    ws.append(["Итого", "", "", "", "", "", "", "", "", "", "", "", "", "", total_u, total_p])
+    ws.append(["Итого по работам", f"Объектов: {len(data['rows'])}", "", "", "", "", "", "", "", "", "",
+               round(total_ov_hours, 1), total_ov_days,
+               f"В срок: {data['stats']['resolved_on_time']} | Проср.: {data['stats']['resolved_overdue'] + data['stats']['active_claims']}"])
     ws.cell(ws.max_row, 1).font = Font(bold=True)
-    widths = [5, 10, 18, 30, 26, 34, 10, 17, 17, 17, 10, 10, 24, 10, 13, 11, 34]
+    ws.cell(ws.max_row, 12).font = Font(bold=True)
+    ws.cell(ws.max_row, 13).font = Font(bold=True)
+
+    potential_savings = round(total_u + total_p, 2)
+    ws.append([])
+    ws.append([
+        "Справочно:",
+        "Возможная экономия при подтверждении просрочек комиссией (не является начислением удержания/пени)",
+        "", "", "", "", "", "", "", "", "", "", "",
+        f"до {_rub(potential_savings)}",
+    ])
+    for c in ws[ws.max_row]:
+        c.fill = ref_fill
+        c.font = Font(italic=True, color="374151")
+
+    widths = [5, 12, 18, 30, 26, 34, 12, 18, 18, 18, 14, 13, 13, 28, 12, 34]
     for i, w in enumerate(widths, 1):
         ws.column_dimensions[get_column_letter(i)].width = w
     ws.freeze_panes = "A4"

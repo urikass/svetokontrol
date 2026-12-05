@@ -12,15 +12,21 @@ checks_dir = 'data/checks'
 uploads_dir = 'data/uploads'
 my_tests_dir = 'data/my_tests'
 
+[security]
+# Закрытый контур АПК «Безопасный город»: все 4 нейросети и разбор ТЗ работают 100% локально, без выхода во внешние сети
+closed_contour = true
+contour_label = "Закрытый контур · локальный ИИ"
+default_photo_mode = "detailed"
+default_photo_deadline_seconds = 10.0
+
 [gigachat]
-# Выбранный 2-й уровень ИИ (российский стек Сбера): разбор загруженного ТЗ (.docx/.txt) + верификация спорных фото
-enabled = true
+# Внешний API отключён в режиме закрытого контура АПК «Безопасный город» (требование ИБ госструктур)
+enabled = false
 model = "GigaChat-2-Pro"
 scope = "GIGACHAT_API_PERS"
 verify_ssl_certs = false
-# Ключ передаётся через переменную окружения GIGACHAT_CREDENTIALS (в git не хранится!)
-use_for_tz_parsing = true
-use_for_disputed_vision = true
+use_for_tz_parsing = false
+use_for_disputed_vision = false
 oauth_url = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
 api_url = "https://gigachat.devices.sberbank.ru/api/v1"
 timeout_sec = 60.0
@@ -252,7 +258,7 @@ city_cameras_total = 5800
 frames_per_camera_day = 6
 system_capex_rub = 450000.0
 amortization_years = 3.0
-# Реалистичный OPEX: сопровождение/администрирование + GigaChat API на 1–2% спорных фото и разбор ТЗ
+# Реалистичный OPEX: сопровождение/администрирование локального сервера в закрытом контуре
 system_opex_rub_year = 1200000.0
 cloud_opex_rub_year = 900000.0
 

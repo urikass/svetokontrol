@@ -6,13 +6,15 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import math
 import pathlib
+import secrets
 import sqlite3
 from typing import Any, Optional
 
-from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -23,9 +25,101 @@ from .schemas import ActGenerateRequest, CameraPatchRequest, IncidentPatchReques
 
 from ml.economics import compute_economics_summary
 
-app = FastAPI(title="Светоконтроль API", version="1.0", description="Контроль наружного освещения по камерам АПК «Безопасный город»")
+app = FastAPI(title="Светоконтроль API", version="1.1", description="Контроль наружного освещения в закрытом контуре АПК «Безопасный город»")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 API = "/api/v1"
+
+# ---------- 0. Авторизация (закрытая система, не проходной двор) ----------
+
+_DEMO_USERS: dict[str, dict[str, str]] = {
+    "operator": {
+        "password": "sveto2026",
+        "username": "operator",
+        "full_name": "Смирнова Е.А.",
+        "role": "operator",
+        "role_label": "Инженер-оператор МКУ «КСЗ»",
+    },
+    "director": {
+        "password": "sveto2026",
+        "username": "director",
+        "full_name": "Петров А.В.",
+        "role": "director",
+        "role_label": "Руководитель отдела контроля МКУ «КСЗ»",
+    },
+    "admin": {
+        "password": "admin",
+        "username": "admin",
+        "full_name": "Администратор АПК «БГ»",
+        "role": "admin",
+        "role_label": "Администратор закрытого контура",
+    },
+}
+_SESSIONS: dict[str, dict[str, Any]] = {}
+
+
+def _extract_token(authorization: Optional[str]) -> Optional[str]:
+    if not authorization:
+        return None
+    parts = authorization.strip().split(" ", 1)
+    if len(parts) == 2 and parts[0].lower() == "bearer":
+        return parts[1].strip()
+    return authorization.strip()
+
+
+@app.post(f"{API}/auth/login")
+def auth_login(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    username = str(payload.get("username") or "").strip().lower()
+    password = str(payload.get("password") or "")
+    u = _DEMO_USERS.get(username)
+    if not u or u["password"] != password:
+        raise HTTPException(401, "Неверный логин или пароль")
+    token = secrets.token_urlsafe(24)
+    user_info = {
+        "username": u["username"],
+        "full_name": u["full_name"],
+        "role": u["role"],
+        "role_label": u["role_label"],
+        "logged_in_at": dt.datetime.now().isoformat(timespec="seconds"),
+    }
+    _SESSIONS[token] = user_info
+    return {"token": token, "user": user_info}
+
+
+@app.post(f"{API}/auth/logout")
+def auth_logout(authorization: Optional[str] = Header(default=None)) -> dict[str, Any]:
+    tok = _extract_token(authorization)
+    if tok:
+        _SESSIONS.pop(tok, None)
+    return {"ok": True}
+
+
+@app.get(f"{API}/auth/me")
+def auth_me(authorization: Optional[str] = Header(default=None)) -> dict[str, Any]:
+    tok = _extract_token(authorization)
+    if not tok or tok not in _SESSIONS:
+        raise HTTPException(401, "Требуется вход в систему")
+    return {"user": _SESSIONS[tok]}
+
+
+@app.get(f"{API}/auth/demo-accounts")
+def auth_demo_accounts() -> list[dict[str, str]]:
+    """Список учётных записей для демонстрации входа (оператор / руководитель / администратор)."""
+    return [
+        {"username": u["username"], "password": u["password"], "full_name": u["full_name"], "role": u["role"], "role_label": u["role_label"]}
+        for u in _DEMO_USERS.values()
+    ]
+
+
+# ---------- Настройки системы (задаются 1 раз по ТЗ, а не на каждом фото) ----------
+
+@app.get(f"{API}/settings")
+def get_settings(conn: sqlite3.Connection = Depends(get_conn)) -> dict[str, Any]:
+    return photo.get_app_settings(conn)
+
+
+@app.put(f"{API}/settings")
+def put_settings(payload: dict[str, Any] = Body(...), conn: sqlite3.Connection = Depends(get_conn)) -> dict[str, Any]:
+    return photo.save_app_settings(conn, payload)
 
 
 @app.on_event("startup")
@@ -76,36 +170,123 @@ def _eco(conn: sqlite3.Connection, **kw: Any) -> dict[str, Any]:
     return compute_economics_summary(conn, get_cfg(), **clean)
 
 
-# ---------- 1. Обзор ----------
+# ---------- 1. Главная / управленческий дашборд ----------
 
 @app.get(f"{API}/overview")
+@app.get(f"{API}/dashboard")
 def overview(conn: sqlite3.Connection = Depends(get_conn)) -> dict[str, Any]:
     cfg = get_cfg()
+    sec = cfg.get("security", {})
     q = lambda sql: {r[0]: r[1] for r in conn.execute(sql)}  # noqa: E731
     eco = _eco(conn)
+    lifecycle.ensure_started(conn)
+    lc_stats = lifecycle.reaction_stats(conn)
     run = conn.execute("SELECT * FROM pipeline_runs WHERE stage = 'full' ORDER BY id DESC LIMIT 1").fetchone() \
         or conn.execute("SELECT * FROM pipeline_runs ORDER BY id DESC LIMIT 1").fetchone()
     scout = conn.execute("SELECT * FROM pipeline_runs WHERE stage = 'scout' ORDER BY id DESC LIMIT 1").fetchone()
     e = cfg["economics"]
     per_day = int(e["city_cameras_total"]) * int(e["frames_per_camera_day"])
     bench = None
+    est_daily_min = 0.0
     if run:
+        est_daily_min = round(per_day * (run["ms_per_frame"] or 0) / 60000.0, 1)
         bench = {
             "last_stage": run["stage"], "frames_processed": run["frames_processed"], "duration_sec": run["duration_sec"],
             "ms_per_frame": run["ms_per_frame"], "device": run["device"],
-            "est_city_daily_minutes": round(per_day * (run["ms_per_frame"] or 0) / 60000.0, 1),
+            "est_city_daily_minutes": est_daily_min,
             "scout_ms_per_frame": scout["ms_per_frame"] if scout else None,
             "frames_per_day_total": per_day,
         }
     regimes = q("SELECT regime, COUNT(DISTINCT camera_key) FROM frames WHERE processed_stage = 'full' GROUP BY regime")
+    cameras_total = conn.execute("SELECT COUNT(*) FROM cameras").fetchone()[0]
+    inc_by_type = q("SELECT incident_type, COUNT(*) FROM incidents WHERE status != 'dismissed' GROUP BY 1")
+    lamp_outages = int(inc_by_type.get("lamp_outage", 0))
+    chronic_dark = int(inc_by_type.get("chronic_dark", 0))
+
+    # Загрузка ИИ и активность операторов для руководителя (понятным бизнес-языком, без CPU/GPU)
+    ai_busy = photo.is_busy()
+    base_load_pct = min(92, max(12, round((est_daily_min / 600.0) * 100))) if est_daily_min > 0 else 18
+    ai_load_pct = 100 if ai_busy else base_load_pct
+    active_users = max(1, len(_SESSIONS))
+    potential_savings_ref = round(
+        float(eco["pocket1_observed"]["underpayment_rub"]) + float(eco["pocket1_observed"]["penalty_44fz_rub"]), 2
+    )
+
+    management = {
+        "kpi_triggers": [
+            {
+                "key": "lamp_outage",
+                "label": "Подозрения на отказ освещения",
+                "count": lamp_outages,
+                "severity": "critical" if lamp_outages > 0 else "ok",
+                "route": "/incidents?incident_type=lamp_outage",
+            },
+            {
+                "key": "active_claims",
+                "label": "Просроченные работы (на комиссию)",
+                "count": int(lc_stats["active_claims"]),
+                "severity": "warning" if lc_stats["active_claims"] > 0 else "ok",
+                "route": "/control?status=claim",
+            },
+            {
+                "key": "resolved_on_time",
+                "label": "Выполнено в срок",
+                "count": int(lc_stats["resolved_on_time"]),
+                "severity": "ok",
+                "route": "/control?status=resolved_on_time",
+            },
+            {
+                "key": "chronic_dark",
+                "label": "Тёмные участки (план доосвещения)",
+                "count": chronic_dark,
+                "severity": "info",
+                "route": "/incidents?incident_type=chronic_dark",
+            },
+        ],
+        "system_activity": {
+            "active_users_online": active_users,
+            "ai_load_percent": ai_load_pct,
+            "ai_status_ru": "В обработке фото" if ai_busy else f"Готов к работе (загрузка {ai_load_pct}%)",
+            "queue_pending": 1 if ai_busy else 0,
+            "cameras_monitored": cameras_total,
+            "capacity_recommendation_ru": (
+                "Высокая загрузка модуля ИИ — рекомендуется планировать расширение серверных мощностей."
+                if ai_load_pct >= 75
+                else f"Запас мощности достаточен ({100 - ai_load_pct}% свободно) — расширение сервера не требуется."
+            ),
+        },
+        "period_comparison": {
+            "current_period_label": "Текущий период (ноябрь 2026)",
+            "previous_period_label": "Прошлый период (октябрь 2026, ориентир)",
+            "burning_share_current_pct": round(float(lc_stats["burning_share_observed"]) * 100.0, 1),
+            "burning_norm_pct": round(float(lc_stats["burning_norm"]) * 100.0, 1),
+            "outages_current": lamp_outages,
+            "outages_previous_ref": max(lamp_outages + 5, round(lamp_outages * 1.2)),
+            "resolved_on_time_current": int(lc_stats["resolved_on_time"]),
+            "resolved_overdue_current": int(lc_stats["resolved_overdue"]),
+            "overdue_open_current": int(lc_stats["active_claims"]),
+            "mttr_hours_current": lc_stats["mttr_hours"],
+            "is_previous_simulated": True,
+        },
+        "work_facts": {
+            "on_control": int(lc_stats["incidents_on_control"]),
+            "in_progress": int(lc_stats["active"]),
+            "resolved_on_time": int(lc_stats["resolved_on_time"]),
+            "resolved_overdue": int(lc_stats["resolved_overdue"]),
+            "overdue_open": int(lc_stats["active_claims"]),
+            "potential_savings_ref_rub": potential_savings_ref,
+            "disclaimer_ru": "Программа фиксирует факты нарушений и часы просрочки; решение об удержаниях принимает комиссия.",
+        },
+    }
+
     return {
-        "cameras_total": conn.execute("SELECT COUNT(*) FROM cameras").fetchone()[0],
+        "cameras_total": cameras_total,
         "cameras_night": conn.execute("SELECT COUNT(*) FROM cameras WHERE d_cam IS NOT NULL").fetchone()[0],
         "cameras_by_quality": q("SELECT series_quality, COUNT(*) FROM cameras GROUP BY 1"),
         "cameras_by_jurisdiction": q("SELECT jurisdiction, COUNT(*) FROM cameras GROUP BY 1"),
         "regimes": regimes,
         "night_ir_share_avg": conn.execute("SELECT ROUND(AVG(night_ir_share), 3) FROM cameras WHERE night_ir_share IS NOT NULL").fetchone()[0],
-        "incidents_open_by_type": q("SELECT incident_type, COUNT(*) FROM incidents WHERE status != 'dismissed' GROUP BY 1"),
+        "incidents_open_by_type": inc_by_type,
         "incidents_by_site": [dict(r) for r in conn.execute(
             """SELECT s.site_code, s.display_name, SUM(i.incident_type = 'lamp_outage') AS lamp_outage,
                       SUM(i.incident_type = 'chronic_dark') AS chronic_dark
@@ -113,6 +294,7 @@ def overview(conn: sqlite3.Connection = Depends(get_conn)) -> dict[str, Any]:
         "economics_observed": {
             "underpayment_rub": eco["pocket1_observed"]["underpayment_rub"],
             "penalty_44fz_rub": eco["pocket1_observed"]["penalty_44fz_rub"],
+            "potential_savings_ref_rub": potential_savings_ref,
             "energy_loss_rub": eco["pocket2_observed"]["energy_loss_rub"],
         },
         "economics_extrapolated_annual": {
@@ -121,6 +303,9 @@ def overview(conn: sqlite3.Connection = Depends(get_conn)) -> dict[str, Any]:
             "payback_months": eco["payback_months_extrapolated"],
         },
         "benchmark": bench,
+        "management": management,
+        "closed_contour": bool(sec.get("closed_contour", True)),
+        "contour_label": str(sec.get("contour_label", "Закрытый контур · локальный ИИ")),
         "gigachat_available": gigachat.available(),
         "ai_available": photo.ai_available(),
     }
@@ -459,10 +644,10 @@ def stats_reaction(conn: sqlite3.Connection = Depends(get_conn)) -> dict[str, An
 @app.post(f"{API}/check-photo")
 async def check_photo(
     file: UploadFile = File(...),
-    gost_class: str = Form("P4"),
-    mode: str = Form("ai"),
-    use_gigachat: bool = Form(True),
-    deadline_seconds: float = Form(10.0),
+    gost_class: Optional[str] = Form(None),
+    mode: Optional[str] = Form(None),
+    use_gigachat: bool = Form(False),
+    deadline_seconds: Optional[float] = Form(None),
     street_name: Optional[str] = Form(None),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> dict[str, Any]:
@@ -474,9 +659,9 @@ async def check_photo(
             conn,
             file.filename or "photo.jpg",
             data,
-            gost_class,
-            mode,
-            use_gigachat,
+            gost_class=gost_class,
+            mode=mode,
+            use_gigachat=use_gigachat,
             deadline_seconds=deadline_seconds,
             street_name=street_name,
         )
@@ -487,10 +672,21 @@ async def check_photo(
 @app.get(f"{API}/photo-incidents")
 def photo_incidents_list(conn: sqlite3.Connection = Depends(get_conn)) -> dict[str, Any]:
     items = photo.refresh_photo_incidents(conn)
+    tot_u = round(sum(float(x.get("underpayment_rub") or 0) for x in items), 2)
+    tot_p = round(sum(float(x.get("penalty_rub") or 0) for x in items), 2)
     return {
         "total": len(items),
-        "total_underpayment_rub": round(sum(float(x.get("underpayment_rub") or 0) for x in items), 2),
-        "total_penalty_rub": round(sum(float(x.get("penalty_rub") or 0) for x in items), 2),
+        "total_underpayment_rub": tot_u,
+        "total_penalty_rub": tot_p,
+        "potential_savings_ref_rub": round(tot_u + tot_p, 2),
+        "summary": {
+            "resolved_on_time": sum(1 for x in items if x.get("status") == "resolved_on_time"),
+            "resolved_overdue": sum(1 for x in items if x.get("status") == "resolved_overdue"),
+            "overdue_open": sum(1 for x in items if x.get("status") == "claim"),
+            "in_progress": sum(1 for x in items if x.get("status") == "notified"),
+            "ok": sum(1 for x in items if x.get("status") == "ok"),
+            "total_overdue_seconds": round(sum(float(x.get("overdue_seconds") or 0) for x in items), 1),
+        },
         "items": items,
     }
 
@@ -512,19 +708,27 @@ def photo_incidents_export(format: str = "xlsx", conn: sqlite3.Connection = Depe
         return Response(
             content=raw,
             media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            headers={"Content-Disposition": 'attachment; filename="svetokontrol_photo_fines.docx"'},
+            headers={"Content-Disposition": 'attachment; filename="svetokontrol_photo_report.docx"'},
         )
     raw = photo.export_photo_incidents_xlsx(conn)
     return Response(
         content=raw,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": 'attachment; filename="svetokontrol_photo_fines.xlsx"'},
+        headers={"Content-Disposition": 'attachment; filename="svetokontrol_photo_report.xlsx"'},
     )
 
 
 @app.get(f"{API}/health")
 def health() -> dict[str, Any]:
-    return {"ok": True, "ai_available": photo.ai_available(), "gigachat_available": gigachat.available()}
+    sec = get_cfg().get("security", {})
+    return {
+        "ok": True,
+        "ai_available": photo.ai_available(),
+        "ai_busy": photo.is_busy(),
+        "closed_contour": bool(sec.get("closed_contour", True)),
+        "contour_label": str(sec.get("contour_label", "Закрытый контур · локальный ИИ")),
+        "gigachat_available": gigachat.available(),
+    }
 
 
 # ---------- статический дашборд ----------

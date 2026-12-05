@@ -22,7 +22,10 @@ _TOKEN: dict[str, Any] = {"value": None, "expires_at": 0.0}
 
 
 def available() -> bool:
-    g = get_cfg().get("gigachat", {})
+    cfg = get_cfg()
+    if cfg.get("security", {}).get("closed_contour", True):
+        return False
+    g = cfg.get("gigachat", {})
     return bool(g.get("enabled")) and bool(os.environ.get("GIGACHAT_CREDENTIALS"))
 
 
