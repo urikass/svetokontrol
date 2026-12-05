@@ -13,6 +13,7 @@ data/
 *.jpg
 *.png
 !docs/*.png
+!frontend/public/*.png
 
 # Python
 .venv/

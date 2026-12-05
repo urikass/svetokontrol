@@ -38,7 +38,7 @@ export default function Login({ onLogin, theme, toggleTheme }: { onLogin: (token
       </button>
       <div className="w-full max-w-[400px]">
         <div className="mb-6 flex flex-col items-center text-center">
-          <Logo size={44} />
+          <Logo size={76} />
           <h1 className="mt-4 text-2xl font-semibold text-fg">Светоконтроль</h1>
           <p className="mt-1 text-sm text-muted">Контроль наружного освещения по камерам «Безопасного города»</p>
         </div>

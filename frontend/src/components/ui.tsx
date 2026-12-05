@@ -127,13 +127,13 @@ export const Icon = {
   upload: <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M12 16V4M7 9l5-5 5 5" /><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" /></svg>,
 };
 
-export function Logo({ size = 28 }: { size?: number }) {
+export function Logo({ size = 34 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden>
-      <rect width="32" height="32" rx="8" fill="var(--primary)" />
-      <path d="M11 9h10M16 9v4" stroke="var(--primary-fg)" strokeWidth="2.2" strokeLinecap="round" />
-      <path d="M10.5 13h11l-2 4h-7z" fill="var(--brand)" />
-      <path d="M16 18v7" stroke="var(--primary-fg)" strokeWidth="2.2" strokeLinecap="round" />
-    </svg>
+    <img
+      src="/logo.png"
+      alt="Светоконтроль"
+      style={{ height: size, width: "auto" }}
+      className="shrink-0 object-contain select-none"
+    />
   );
 }
