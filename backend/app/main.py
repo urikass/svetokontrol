@@ -179,12 +179,18 @@ def _ev_url(name: Optional[str]) -> Optional[str]:
 
 def _incident(conn: sqlite3.Connection, r: sqlite3.Row, names: dict[str, str]) -> dict[str, Any]:
     d = dict(r)
-    cam = conn.execute("SELECT camera_id FROM cameras WHERE camera_key = ?", (d["camera_key"],)).fetchone()
+    cam = conn.execute("SELECT camera_id, preview_night_frame_id FROM cameras WHERE camera_key = ?", (d["camera_key"],)).fetchone()
     d["camera_id"] = cam["camera_id"] if cam else None
     d["site_display_name"] = names.get(d["site_code"], d["site_code"])
     d["details"] = json.loads(d.pop("details_json") or "{}")
     d["evidence_before_url"] = _ev_url(d.pop("evidence_before_path"))
-    d["evidence_after_url"] = _ev_url(d.pop("evidence_after_path"))
+    ev_after = d.pop("evidence_after_path")
+    ev_dir = path_from_cfg("evidence_dir", "data/evidence")
+    if ev_after and (ev_dir / ev_after).is_file():
+        d["evidence_after_url"] = _ev_url(ev_after)
+    else:
+        fid = d.get("after_frame_id") or (cam["preview_night_frame_id"] if cam else None)
+        d["evidence_after_url"] = f"{API}/frames/{fid}/image?width=720" if fid else None
     lc = conn.execute("SELECT * FROM incident_lifecycle WHERE incident_id = ?", (d["id"],)).fetchone()
     d["lifecycle"] = dict(lc) if lc else None
     return d
@@ -267,13 +273,6 @@ def overview(conn: sqlite3.Connection = Depends(get_conn)) -> dict[str, Any]:
                 "count": int(lc_stats["active_claims"]),
                 "severity": "warning" if lc_stats["active_claims"] > 0 else "ok",
                 "route": "/control?status=claim",
-            },
-            {
-                "key": "resolved_on_time",
-                "label": "Выполнено в срок",
-                "count": int(lc_stats["resolved_on_time"]),
-                "severity": "ok",
-                "route": "/control?status=resolved_on_time",
             },
             {
                 "key": "chronic_dark",
@@ -808,13 +807,6 @@ def health() -> dict[str, Any]:
         "gigachat_available": gigachat.available(),
     }
 
-
-# Временная локальная страница аудита (если файл review.py присутствует локально)
-try:
-    from . import review as _review_mod
-    app.include_router(_review_mod.router)
-except ImportError:
-    pass
 
 # ---------- статический дашборд ----------
 _DIST = PROJECT_ROOT / "frontend" / "dist"
