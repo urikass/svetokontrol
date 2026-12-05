@@ -78,7 +78,8 @@ def _session_user(conn: sqlite3.Connection, token: Optional[str]) -> Optional[di
 
 @app.middleware("http")
 async def _auth_guard(request: Request, call_next):
-    """Если в [security] settings.toml включён require_auth = true, защищает все /api/v1/* Bearer-токеном."""
+    """Если в [security] settings.toml включён require_auth = true, защищает все /api/v1/* Bearer-токеном
+    (или query-параметром ?token=... для <img> и прямых ссылок на выгрузки)."""
     path = request.url.path
     if (
         get_cfg().get("security", {}).get("require_auth", False)
@@ -86,7 +87,7 @@ async def _auth_guard(request: Request, call_next):
         and not any(path.startswith(p) for p in _AUTH_PUBLIC_PREFIXES)
         and request.method != "OPTIONS"
     ):
-        tok = _extract_token(request.headers.get("authorization"))
+        tok = _extract_token(request.headers.get("authorization")) or request.query_params.get("token")
         conn = connect()
         try:
             user = _session_user(conn, tok)

@@ -284,6 +284,8 @@ export interface ActSummary {
   total_penalty_rub: number;
   total_energy_loss_rub: number;
   pp1042_potential_rub: number;
+  /** Справочно: возможная экономия при подтверждении комиссией (программа не начисляет удержания и пени). */
+  potential_savings_ref_rub?: number;
   docx_url: string | null;
   xlsx_url: string | null;
   notes: string | null;
@@ -510,5 +512,153 @@ export interface PhotoCheckResponse {
   far_black_share: number;
   noise_sigma: number;
   card_url: string;
+  /** В закрытом контуре всегда available=false, used=false. */
   gigachat: { available: boolean; used: boolean; verdict?: Record<string, unknown> | null; error?: string };
+  mode_label_ru?: string;
+  street_name?: string;
+  closed_contour?: boolean;
+  incident_record?: PhotoIncident;
+  incident_action_ru?: string;
+}
+
+// ---------- Закрытый контур: авторизация, настройки, дашборд руководителя, журнал фото ----------
+
+export type UserRole = "operator" | "director" | "admin";
+
+export interface AuthUser {
+  username: string;
+  full_name: string;
+  role: UserRole;
+  role_label: string;
+  logged_in_at?: string;
+}
+
+export interface LoginResponse {
+  token: string;
+  user: AuthUser;
+}
+
+/** GET /auth/demo-accounts — без паролей. */
+export interface DemoAccount {
+  username: string;
+  full_name: string;
+  role: UserRole;
+  role_label: string;
+}
+
+export interface HealthResponse {
+  ok: boolean;
+  ai_available: boolean;
+  ai_busy?: boolean;
+  closed_contour?: boolean;
+  contour_label?: string;
+  gigachat_available: boolean;
+}
+
+/** GET/PUT /settings — задаётся один раз по ТЗ. */
+export interface AppSettings {
+  photo_mode: "detailed" | "fast";
+  photo_deadline_seconds: number;
+  auto_gost_by_camera: boolean;
+  default_gost_class: string;
+  closed_contour?: boolean;
+  contour_label?: string;
+}
+
+export interface KpiTrigger {
+  key: string;
+  label: string;
+  count: number;
+  severity: "critical" | "warning" | "ok" | "info";
+  /** Например «/incidents?incident_type=lamp_outage» или «/control?status=claim». */
+  route: string;
+}
+
+export interface SystemActivity {
+  active_users_online: number;
+  ai_load_percent: number;
+  ai_status_ru: string;
+  queue_pending: number;
+  cameras_monitored: number;
+  capacity_recommendation_ru: string;
+}
+
+export interface PeriodComparison {
+  current_period_label: string;
+  previous_period_label: string;
+  burning_share_current_pct: number;
+  burning_norm_pct: number;
+  outages_current: number;
+  outages_previous_ref: number;
+  resolved_on_time_current: number;
+  resolved_overdue_current: number;
+  overdue_open_current: number;
+  mttr_hours_current: number | null;
+  /** true — прошлый период смоделирован (на UI подписывать «ориентир / моделирование»). */
+  is_previous_simulated: boolean;
+}
+
+export interface WorkFacts {
+  on_control: number;
+  in_progress: number;
+  resolved_on_time: number;
+  resolved_overdue: number;
+  overdue_open: number;
+  potential_savings_ref_rub: number;
+  disclaimer_ru: string;
+}
+
+export interface ManagementBlock {
+  kpi_triggers: KpiTrigger[];
+  system_activity: SystemActivity;
+  period_comparison: PeriodComparison;
+  work_facts: WorkFacts;
+}
+
+/** Поля /overview (/dashboard), добавленные для закрытого контура. */
+export interface OverviewManagementFields {
+  management: ManagementBlock;
+  closed_contour: boolean;
+  contour_label: string;
+}
+
+export type PhotoIncidentStatus = "notified" | "claim" | "resolved_on_time" | "resolved_overdue" | "ok";
+
+export interface PhotoIncident {
+  id: number;
+  street_key: string;
+  street_name: string;
+  gost_class: string;
+  status: PhotoIncidentStatus;
+  status_ru: string;
+  deadline_seconds: number;
+  detected_at: string;
+  deadline_at: string;
+  last_checked_at: string;
+  resolved_at: string | null;
+  reaction_seconds: number | null;
+  overdue_seconds: number;
+  remaining_seconds: number;
+  checks_count: number;
+  notifications_sent: number;
+  duplicates_suppressed: number;
+  points_affected: number;
+  first_verdict_ru: string | null;
+  last_verdict_ru: string | null;
+  first_card_url: string | null;
+  last_card_url: string | null;
+  notes: string | null;
+}
+
+export interface PhotoIncidentsResponse {
+  total: number;
+  summary: {
+    resolved_on_time: number;
+    resolved_overdue: number;
+    overdue_open: number;
+    in_progress: number;
+    ok: number;
+    total_overdue_seconds: number;
+  };
+  items: PhotoIncident[];
 }

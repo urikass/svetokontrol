@@ -368,11 +368,18 @@ def lifecycle_rows(conn: sqlite3.Connection, status: str | None = None) -> list[
     # давно висящие претензии — наверх (накопительный эффект), затем идущие таймеры по близости срока
     q += """ ORDER BY CASE l.lifecycle_status WHEN 'claim' THEN 0 WHEN 'notified' THEN 1 WHEN 'unconfirmed' THEN 2
              WHEN 'resolved_overdue' THEN 3 ELSE 4 END, l.overdue_days DESC, l.deadline_at"""
+    now = sim_now(conn)
     out = []
     for r in conn.execute(q, args).fetchall():
         d = dict(r)
         d["evidence_url"] = f"/api/v1/evidence/{d['evidence_after_path']}" if d.get("evidence_after_path") else None
         d["confirmation"] = json.loads(d.pop("confirm_json") or "{}")
+        dl = _parse(d["deadline_at"]) if d.get("deadline_at") else None
+        end = _parse(d["resolved_at"]) if d.get("resolved_at") else now
+        ov_h = round(max(0.0, (end - dl).total_seconds() / 3600.0), 1) if dl else round(float(d.get("overdue_days") or 0) * 24.0, 1)
+        if ov_h == 0.0 and (d.get("overdue_days") or 0) > 0:
+            ov_h = round(float(d["overdue_days"]) * 24.0, 1)
+        d["overdue_hours"] = ov_h
         d["is_stale"] = d["lifecycle_status"] == "claim" and d["overdue_days"] >= int(get_cfg()["lifecycle"]["stale_overdue_days"])
         d["notifications"] = [dict(n) | {"payload": json.loads(n["payload_json"])} for n in conn.execute(
             "SELECT id, kind, sent_at, recipient, payload_json FROM notifications WHERE incident_id = ? ORDER BY id", (d["incident_id"],))]
