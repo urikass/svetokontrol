@@ -1,0 +1,102 @@
+@import "tailwindcss";
+
+/* Семантические токены. Светлая тема — по умолчанию (проектор, жюри 30+), тёмная — по переключателю. */
+:root {
+  color-scheme: light;
+  --bg: #f8fafc;
+  --panel: #ffffff;
+  --subtle: #f1f5f9;
+  --line: #e2e8f0;
+  --line-strong: #cbd5e1;
+  --fg: #0f172a;
+  --fg2: #334155;
+  --muted: #64748b;
+  --faint: #94a3b8;
+  --primary: #1e293b;
+  --primary-fg: #ffffff;
+  --primary-hover: #334155;
+  --accent: #b45309;
+  --brand: #f5b301;
+
+  --ok: #15803d;      --ok-bg: #f0fdf4;      --ok-line: #bbf7d0;
+  --warn: #a16207;    --warn-bg: #fefce8;    --warn-line: #fde68a;
+  --bad: #b91c1c;     --bad-bg: #fef2f2;     --bad-line: #fecaca;
+  --info: #1d4ed8;    --info-bg: #eff6ff;    --info-line: #bfdbfe;
+  --neutral: #475569; --neutral-bg: #f1f5f9; --neutral-line: #e2e8f0;
+
+  --chart-1: #dc2626;
+  --chart-2: #d97706;
+  --shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #08090a;
+  --panel: #0f1011;
+  --subtle: #16171a;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.16);
+  --fg: #f7f8f8;
+  --fg2: #d0d6e0;
+  --muted: #8a8f98;
+  --faint: #62666d;
+  --primary: #e5e5e6;
+  --primary-fg: #08090a;
+  --primary-hover: #ffffff;
+  --accent: #f5b301;
+  --brand: #f5b301;
+
+  --ok: #4ade80;      --ok-bg: rgba(74, 222, 128, 0.08);   --ok-line: rgba(74, 222, 128, 0.25);
+  --warn: #facc15;    --warn-bg: rgba(250, 204, 21, 0.08); --warn-line: rgba(250, 204, 21, 0.25);
+  --bad: #f87171;     --bad-bg: rgba(248, 113, 113, 0.08); --bad-line: rgba(248, 113, 113, 0.25);
+  --info: #93c5fd;    --info-bg: rgba(147, 197, 253, 0.08); --info-line: rgba(147, 197, 253, 0.25);
+  --neutral: #a1a7b0; --neutral-bg: rgba(255, 255, 255, 0.05); --neutral-line: rgba(255, 255, 255, 0.1);
+
+  --chart-1: #f87171;
+  --chart-2: #fbbf24;
+  --shadow: none;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-subtle: var(--subtle);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-fg: var(--fg);
+  --color-fg2: var(--fg2);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-primary: var(--primary);
+  --color-primary-fg: var(--primary-fg);
+  --color-primary-hover: var(--primary-hover);
+  --color-accent: var(--accent);
+  --color-brand: var(--brand);
+  --color-ok: var(--ok);
+  --color-ok-bg: var(--ok-bg);
+  --color-ok-line: var(--ok-line);
+  --color-warn: var(--warn);
+  --color-warn-bg: var(--warn-bg);
+  --color-warn-line: var(--warn-line);
+  --color-bad: var(--bad);
+  --color-bad-bg: var(--bad-bg);
+  --color-bad-line: var(--bad-line);
+  --color-info: var(--info);
+  --color-info-bg: var(--info-bg);
+  --color-info-line: var(--info-line);
+  --color-neutral: var(--neutral);
+  --color-neutral-bg: var(--neutral-bg);
+  --color-neutral-line: var(--neutral-line);
+}
+
+html, body { background: var(--bg); color: var(--fg); }
+body {
+  font-family: Inter, "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+  font-size: 15px;
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3 { letter-spacing: -0.015em; }
+.num { font-variant-numeric: tabular-nums; }
+input, select, textarea { color: var(--fg); }
+details > summary { list-style: none; }
+details > summary::-webkit-details-marker { display: none; }
