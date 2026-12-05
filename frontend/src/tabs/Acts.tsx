@@ -15,11 +15,13 @@ export default function Acts() {
   const [dark, setDark] = useState(true);
   const [list, setList] = useState<ActSummary[]>([]);
   const [photo, setPhoto] = useState<PhotoIncidentsResponse | null>(null);
+  const [maintTotal, setMaintTotal] = useState<number>(0);
   const [busy, setBusy] = useState(false);
   const onErr = useErr();
   const load = () => {
     api<ActSummary[]>("/acts").then(setList);
     api<PhotoIncidentsResponse>("/photo-incidents").then(setPhoto).catch(() => {});
+    api<{ total: number }>("/camera-maintenance").then((r) => setMaintTotal(r.total)).catch(() => {});
   };
   useEffect(() => { load(); }, []);
   const gen = async () => {
@@ -81,6 +83,17 @@ export default function Acts() {
           <div className="ml-auto flex gap-2">
             <Btn size="sm" tone="ghost" onClick={() => dl("/api/v1/photo-incidents/export?format=docx", "vedomost_faktov.docx")}>Выгрузить ведомость фактов (DOCX)</Btn>
             <Btn size="sm" tone="ghost" onClick={() => dl("/api/v1/photo-incidents/export?format=xlsx", "vedomost_faktov.xlsx")}>XLSX</Btn>
+          </div>
+        </div>
+      </Card>
+
+      <Card title="Ведомость ТО камер для АПК «Безопасный город»">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-fg2">
+          <div>камер, требующих очистки/опиловки: <b className="num text-fg">{maintTotal}</b></div>
+          <span className="text-xs text-muted">исключены из контроля освещения до устранения перекрытия объектива</span>
+          <div className="ml-auto flex gap-2">
+            <Btn size="sm" tone="ghost" onClick={() => dl("/api/v1/camera-maintenance/export?format=docx", "to_kamer_apk_bg.docx")}>Скачать ведомость ТО камер (DOCX)</Btn>
+            <Btn size="sm" tone="ghost" onClick={() => dl("/api/v1/camera-maintenance/export?format=xlsx", "to_kamer_apk_bg.xlsx")}>XLSX</Btn>
           </div>
         </div>
       </Card>

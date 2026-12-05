@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { api, categoryRu, dtRu, fmtOverdue, img, LC_RU, LC_TONE, SEVERITY_RU, TYPE_RU } from "../lib/api";
-import { Badge, Card, Modal, Note, Segmented } from "../components/ui";
+import { api, categoryRu, download, dtRu, fmtOverdue, img, LC_RU, LC_TONE, SEVERITY_RU, TYPE_RU } from "../lib/api";
+import { Badge, Btn, Card, Modal, Note, Segmented } from "../components/ui";
 
-const FILTERS = [["lamp_outage", "Подозрения на отказ"], ["chronic_dark", "Тёмные тротуары"], ["", "Все"]] as const;
+const FILTERS = [["lamp_outage", "Подозрения на отказ"], ["chronic_dark", "Тёмные тротуары"], ["camera_fault", "Камеры на ТО"], ["", "Все"]] as const;
 type F = (typeof FILTERS)[number][0];
 
 export default function Incidents({ initialType = "lamp_outage" }: { initialType?: string }) {
@@ -21,13 +21,22 @@ export default function Incidents({ initialType = "lamp_outage" }: { initialType
       </div>
       {type === "lamp_outage" && <Note>Отказ определён по кадрам архива — это «подозрение». В работе подтверждается серией кадров (фары и вспышки отбрасываются) и повторной проверкой следующим вечером.</Note>}
       {type === "chronic_dark" && <Note tone="info">Тёмные тротуары — не нарушение подрядчика, а кандидаты в план доосвещения.</Note>}
+      {type === "camera_fault" && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warn-line bg-warn-bg px-4 py-3 text-sm text-fg2">
+          <span>Загрязнение/запотевание купола, паутина в ИК или ветки перед объективом. Исключены из оценки света — передаются службе ТО камер АПК «Безопасный город».</span>
+          <div className="flex gap-2">
+            <Btn size="sm" tone="ghost" onClick={() => download("/api/v1/camera-maintenance/export?format=docx", "to_kamer_apk_bg.docx")}>Ведомость ТО (DOCX)</Btn>
+            <Btn size="sm" tone="ghost" onClick={() => download("/api/v1/camera-maintenance/export?format=xlsx", "to_kamer_apk_bg.xlsx")}>XLSX</Btn>
+          </div>
+        </div>
+      )}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {data?.items.map((i) => (
           <button key={i.id} onClick={() => open(i.id)} className="overflow-hidden rounded-xl border border-line bg-panel text-left shadow-[var(--shadow)] transition hover:border-line-strong">
             {i.evidence_after_url ? <img src={img(i.evidence_after_url)} loading="lazy" className="aspect-[16/7] w-full object-cover object-top" /> : <div className="flex aspect-[16/7] items-center justify-center bg-subtle text-xs text-muted">нет карточки</div>}
             <div className="space-y-1.5 p-3.5">
               <div className="flex flex-wrap items-center gap-1.5">
-                <Badge tone={i.incident_type === "lamp_outage" ? "bad" : "warn"}>{TYPE_RU[i.incident_type] ?? i.incident_type}</Badge>
+                <Badge tone={i.incident_type === "lamp_outage" ? "bad" : i.incident_type === "camera_fault" ? "info" : "warn"}>{TYPE_RU[i.incident_type] ?? i.incident_type}</Badge>
                 {i.severity && <Badge tone={i.severity === "critical" ? "bad" : "neutral"}>{SEVERITY_RU[i.severity] ?? i.severity}</Badge>}
                 {i.lifecycle && <Badge tone={LC_TONE[i.lifecycle.lifecycle_status]}>{LC_RU[i.lifecycle.lifecycle_status]}</Badge>}
               </div>

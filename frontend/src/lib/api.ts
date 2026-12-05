@@ -96,7 +96,7 @@ export const TYPE_RU: Record<string, string> = {
   line_outage: "Отказ линии",
   daytime_burning: "Горение днём",
   chronic_dark: "Тёмный тротуар",
-  camera_fault: "Сбой камеры",
+  camera_fault: "ТО камеры (АПК «БГ»)",
 };
 
 export const SEVERITY_RU: Record<string, string> = { critical: "Критично", high: "Высокий", medium: "Средний", low: "Низкий" };

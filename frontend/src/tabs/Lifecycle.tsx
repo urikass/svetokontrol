@@ -98,7 +98,7 @@ export default function Lifecycle({ initialStatus = "" }: { initialStatus?: stri
                   <td className="num whitespace-nowrap px-3 py-2.5 text-xs text-fg2">{dtRu(i.deadline_at)}</td>
                   <td className="num px-3 py-2.5 text-center text-fg2">{i.rechecks_count}</td>
                   <td className="px-3 py-2.5"><Badge tone={LC_TONE[i.lifecycle_status]}>{LC_RU[i.lifecycle_status]}</Badge>{i.resolved_at && <div className="num mt-1 text-[11px] text-muted">{dtRu(i.resolved_at)} · за {i.reaction_hours} ч</div>}</td>
-                  <td className={`num whitespace-nowrap px-3 py-2.5 text-xs ${i.is_stale ? "font-semibold text-bad" : "text-fg2"}`}>{fmtOverdue(i.overdue_days)}</td>
+                  <td className={`num whitespace-nowrap px-3 py-2.5 text-xs ${i.is_stale ? "font-semibold text-bad" : "text-fg2"}`}>{fmtOverdue(i.overdue_days, (i as any).overdue_hours)}</td>
                   <td className="px-3 py-2.5">
                     {["notified", "claim"].includes(i.lifecycle_status) && (
                       <div className="flex gap-1">

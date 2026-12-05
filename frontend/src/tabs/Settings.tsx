@@ -61,7 +61,7 @@ function PhotoSettings() {
         <div>
           <div className="mb-1.5 text-sm font-medium text-fg">Режим анализа</div>
           <Segmented value={s.photo_mode} onChange={(v) => setS({ ...s, photo_mode: v })} options={[["detailed", "Подробный"], ["fast", "Быстрый"]] as const} />
-          <p className="mt-1.5 text-xs text-muted">{s.photo_mode === "detailed" ? "4 локальные нейросети: точнее, 1–2 с на фото." : "Быстрая оценка яркости: доли секунды, без распознавания объектов."}</p>
+          <p className="mt-1.5 text-xs text-muted">{s.photo_mode === "detailed" ? "Максимальная точность анализа (1–2 с на фото). Можно переключать и на экране проверки." : "Ускоренная оценка яркости (доли секунды). Можно переключать и на экране проверки."}</p>
         </div>
         <div>
           <div className="mb-1.5 text-sm font-medium text-fg">Срок устранения</div>
@@ -128,11 +128,8 @@ function TzSettings() {
   if (!st) return <Card title="Параметры контракта (ТЗ)"><Loading /></Card>;
   return (
     <>
-      <ManualForm key={st.active_profile_id ?? 0} initial={st.rules} onSave={saveManual} isDefault={!st.active_profile_id} />
-      {msg && <Note tone="ok">{msg}</Note>}
-
-      <Spoiler title="Заполнить автоматически из файла ТЗ (.docx / .txt)" defaultOpen={!!res}>
-        <p className="mb-3 text-sm text-fg2">Система читает текст ТЗ на сервере (без выхода в интернет) и находит норматив горения, сроки устранения и повторной проверки. Каждый параметр подтверждается цитатой из документа.</p>
+      <Card title="Техническое задание контракта (1 раз в год)">
+        <p className="mb-3 text-sm text-fg2">Загрузите файл ТЗ (.docx / .txt) — система локально извлечёт норматив горения, сроки устранения и интервал повторной проверки с цитатами из документа.</p>
         <div className="flex flex-wrap gap-2">
           <input ref={file} type="file" accept=".docx,.txt" className="hidden" onChange={(e) => e.target.files?.[0] && upload(e.target.files[0], e.target.files[0].name)} />
           <Btn onClick={() => file.current?.click()} disabled={busy}>{busy ? "Разбираю…" : "Загрузить файл ТЗ"}</Btn>
@@ -157,7 +154,7 @@ function TzSettings() {
         )}
         {st.profiles.length > 0 && (
           <div className="mt-4 text-xs">
-            <div className="mb-1 font-medium text-muted">История</div>
+            <div className="mb-1 font-medium text-muted">История загруженных ТЗ</div>
             {st.profiles.map((p) => (
               <div key={p.id} className="flex items-center gap-2 border-b border-line py-1.5 text-fg2">
                 <span>#{p.id} {p.name}</span>
@@ -168,7 +165,10 @@ function TzSettings() {
             ))}
           </div>
         )}
-      </Spoiler>
+      </Card>
+      {msg && <Note tone="ok">{msg}</Note>}
+
+      <ManualForm key={st.active_profile_id ?? 0} initial={st.rules} onSave={saveManual} isDefault={!st.active_profile_id} />
     </>
   );
 }
@@ -215,28 +215,30 @@ function ManualForm({ initial, onSave, isDefault }: { initial: TzRules; onSave: 
           <input type="number" min={1} value={r.line_outage_hours} onChange={(e) => set("line_outage_hours", +e.target.value)} className={num} />
         </label>
       </div>
-      <div className="mt-5 text-sm font-medium text-fg">Сроки устранения по категориям объектов</div>
-      <div className="mt-2 overflow-x-auto">
-        <table className="w-full text-sm">
-          <tbody>
-            {r.deadlines.map((d, i) => (
-              <tr key={i} className="border-t border-line">
-                <td className="py-2 pr-3"><input value={d.category} onChange={(e) => setDl(i, "category", e.target.value)} className={`${inputCls} w-full min-w-72`} /></td>
-                <td className="w-36 whitespace-nowrap py-2 pr-3"><input type="number" min={1} value={d.hours} onChange={(e) => setDl(i, "hours", +e.target.value)} className={num} /> <span className="text-muted">ч</span></td>
-                <td className="py-2 text-xs text-fg2">
-                  {GROUPS.map((g) => (
-                    <label key={g.value} className="mr-3 inline-flex items-center gap-1.5 whitespace-nowrap">
-                      <input type="checkbox" checked={g.codes.some((c) => d.applies_to.includes(c))} onChange={(e) => toggleGroup(i, g.codes, e.target.checked)} />{g.label}
-                    </label>
-                  ))}
-                </td>
-                <td className="w-8"><button aria-label="Удалить" className="px-2 text-lg text-muted hover:text-bad" onClick={() => set("deadlines", r.deadlines.filter((_, j) => j !== i))}>×</button></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <button className="mt-2 text-[13px] font-medium text-info hover:underline" onClick={() => set("deadlines", [...r.deadlines, { category: "Новая категория", hours: 24, applies_to: [] }])}>+ добавить категорию</button>
+      <div className="mt-4" />
+      <Spoiler title="Сроки устранения по категориям объектов (ручная настройка)">
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <tbody>
+              {r.deadlines.map((d, i) => (
+                <tr key={i} className="border-t border-line">
+                  <td className="py-2 pr-3"><input value={d.category} onChange={(e) => setDl(i, "category", e.target.value)} className={`${inputCls} w-full min-w-72`} /></td>
+                  <td className="w-36 whitespace-nowrap py-2 pr-3"><input type="number" min={1} value={d.hours} onChange={(e) => setDl(i, "hours", +e.target.value)} className={num} /> <span className="text-muted">ч</span></td>
+                  <td className="py-2 text-xs text-fg2">
+                    {GROUPS.map((g) => (
+                      <label key={g.value} className="mr-3 inline-flex items-center gap-1.5 whitespace-nowrap">
+                        <input type="checkbox" checked={g.codes.some((c) => d.applies_to.includes(c))} onChange={(e) => toggleGroup(i, g.codes, e.target.checked)} />{g.label}
+                      </label>
+                    ))}
+                  </td>
+                  <td className="w-8"><button aria-label="Удалить" className="px-2 text-lg text-muted hover:text-bad" onClick={() => set("deadlines", r.deadlines.filter((_, j) => j !== i))}>×</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <button className="mt-2 text-[13px] font-medium text-info hover:underline" onClick={() => set("deadlines", [...r.deadlines, { category: "Новая категория", hours: 24, applies_to: [] }])}>+ добавить категорию</button>
+      </Spoiler>
 
       <div className="mt-5" />
       <Spoiler title="Справочные параметры контракта (для оценки экономии)">
