@@ -15,6 +15,7 @@ my_tests_dir = 'data/my_tests'
 [security]
 # Закрытый контур АПК «Безопасный город»: все 4 нейросети и разбор ТЗ работают 100% локально, без выхода во внешние сети
 closed_contour = true
+require_auth = false # в боевом контуре включается в true (обязательный Bearer-токен для всех /api/v1/*)
 contour_label = "Закрытый контур · локальный ИИ"
 default_photo_mode = "detailed"
 default_photo_deadline_seconds = 10.0

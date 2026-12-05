@@ -14,12 +14,12 @@ import secrets
 import sqlite3
 from typing import Any, Optional
 
-from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from .db import PROJECT_ROOT, get_cfg, get_conn, migrate, path_from_cfg
+from .db import PROJECT_ROOT, connect, get_cfg, get_conn, migrate, path_from_cfg
 from . import acts as actsmod, gigachat, lifecycle, photo, tz as tzmod
 from .schemas import ActGenerateRequest, CameraPatchRequest, IncidentPatchRequest, ZoneUpdateRequest
 
@@ -54,7 +54,10 @@ _DEMO_USERS: dict[str, dict[str, str]] = {
         "role_label": "Администратор закрытого контура",
     },
 }
-_SESSIONS: dict[str, dict[str, Any]] = {}
+_AUTH_PUBLIC_PREFIXES = (
+    f"{API}/auth/",
+    f"{API}/health",
+)
 
 
 def _extract_token(authorization: Optional[str]) -> Optional[str]:
@@ -66,46 +69,80 @@ def _extract_token(authorization: Optional[str]) -> Optional[str]:
     return authorization.strip()
 
 
+def _session_user(conn: sqlite3.Connection, token: Optional[str]) -> Optional[dict[str, Any]]:
+    if not token:
+        return None
+    r = conn.execute("SELECT username, full_name, role, role_label, logged_in_at FROM auth_sessions WHERE token = ?", (token,)).fetchone()
+    return dict(r) if r else None
+
+
+@app.middleware("http")
+async def _auth_guard(request: Request, call_next):
+    """Если в [security] settings.toml включён require_auth = true, защищает все /api/v1/* Bearer-токеном."""
+    path = request.url.path
+    if (
+        get_cfg().get("security", {}).get("require_auth", False)
+        and path.startswith(f"{API}/")
+        and not any(path.startswith(p) for p in _AUTH_PUBLIC_PREFIXES)
+        and request.method != "OPTIONS"
+    ):
+        tok = _extract_token(request.headers.get("authorization"))
+        conn = connect()
+        try:
+            user = _session_user(conn, tok)
+        finally:
+            conn.close()
+        if not user:
+            return JSONResponse({"detail": "Требуется вход в систему (Bearer-токен)"}, status_code=401)
+    return await call_next(request)
+
+
 @app.post(f"{API}/auth/login")
-def auth_login(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+def auth_login(payload: dict[str, Any] = Body(...), conn: sqlite3.Connection = Depends(get_conn)) -> dict[str, Any]:
     username = str(payload.get("username") or "").strip().lower()
     password = str(payload.get("password") or "")
     u = _DEMO_USERS.get(username)
     if not u or u["password"] != password:
         raise HTTPException(401, "Неверный логин или пароль")
     token = secrets.token_urlsafe(24)
+    logged_in_at = dt.datetime.now().isoformat(timespec="seconds")
     user_info = {
         "username": u["username"],
         "full_name": u["full_name"],
         "role": u["role"],
         "role_label": u["role_label"],
-        "logged_in_at": dt.datetime.now().isoformat(timespec="seconds"),
+        "logged_in_at": logged_in_at,
     }
-    _SESSIONS[token] = user_info
+    conn.execute(
+        "INSERT OR REPLACE INTO auth_sessions (token, username, full_name, role, role_label, logged_in_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (token, u["username"], u["full_name"], u["role"], u["role_label"], logged_in_at),
+    )
+    conn.commit()
     return {"token": token, "user": user_info}
 
 
 @app.post(f"{API}/auth/logout")
-def auth_logout(authorization: Optional[str] = Header(default=None)) -> dict[str, Any]:
+def auth_logout(authorization: Optional[str] = Header(default=None), conn: sqlite3.Connection = Depends(get_conn)) -> dict[str, Any]:
     tok = _extract_token(authorization)
     if tok:
-        _SESSIONS.pop(tok, None)
+        conn.execute("DELETE FROM auth_sessions WHERE token = ?", (tok,))
+        conn.commit()
     return {"ok": True}
 
 
 @app.get(f"{API}/auth/me")
-def auth_me(authorization: Optional[str] = Header(default=None)) -> dict[str, Any]:
-    tok = _extract_token(authorization)
-    if not tok or tok not in _SESSIONS:
+def auth_me(authorization: Optional[str] = Header(default=None), conn: sqlite3.Connection = Depends(get_conn)) -> dict[str, Any]:
+    user = _session_user(conn, _extract_token(authorization))
+    if not user:
         raise HTTPException(401, "Требуется вход в систему")
-    return {"user": _SESSIONS[tok]}
+    return {"user": user}
 
 
 @app.get(f"{API}/auth/demo-accounts")
 def auth_demo_accounts() -> list[dict[str, str]]:
-    """Список учётных записей для демонстрации входа (оператор / руководитель / администратор)."""
+    """Список учётных записей закрытого контура (без паролей)."""
     return [
-        {"username": u["username"], "password": u["password"], "full_name": u["full_name"], "role": u["role"], "role_label": u["role_label"]}
+        {"username": u["username"], "full_name": u["full_name"], "role": u["role"], "role_label": u["role_label"]}
         for u in _DEMO_USERS.values()
     ]
 
@@ -207,7 +244,8 @@ def overview(conn: sqlite3.Connection = Depends(get_conn)) -> dict[str, Any]:
     ai_busy = photo.is_busy()
     base_load_pct = min(92, max(12, round((est_daily_min / 600.0) * 100))) if est_daily_min > 0 else 18
     ai_load_pct = 100 if ai_busy else base_load_pct
-    active_users = max(1, len(_SESSIONS))
+    sessions_cnt = conn.execute("SELECT COUNT(DISTINCT username) FROM auth_sessions").fetchone()[0]
+    active_users = max(1, int(sessions_cnt or 0))
     potential_savings_ref = round(
         float(eco["pocket1_observed"]["underpayment_rub"]) + float(eco["pocket1_observed"]["penalty_44fz_rub"]), 2
     )
@@ -730,6 +768,13 @@ def health() -> dict[str, Any]:
         "gigachat_available": gigachat.available(),
     }
 
+
+# Временная локальная страница аудита (если файл review.py присутствует локально)
+try:
+    from . import review as _review_mod
+    app.include_router(_review_mod.router)
+except ImportError:
+    pass
 
 # ---------- статический дашборд ----------
 _DIST = PROJECT_ROOT / "frontend" / "dist"

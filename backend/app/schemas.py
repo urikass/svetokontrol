@@ -392,3 +392,136 @@ class ReactionStats(BaseModel):
     claims_underpayment_rub: float
     claims_penalty_rub: float
     is_simulated: bool = True
+
+
+# ---------- Этап 4: закрытый контур, авторизация, настройки, дашборд руководителя, журнал фото ----------
+
+class AuthLoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class AuthUser(BaseModel):
+    username: str
+    full_name: str
+    role: Literal["operator", "director", "admin"]
+    role_label: str
+    logged_in_at: Optional[str] = None
+
+
+class AuthLoginResponse(BaseModel):
+    token: str
+    user: AuthUser
+
+
+class AppSettings(BaseModel):
+    photo_mode: Literal["detailed", "fast"] = "detailed"
+    photo_deadline_seconds: float = Field(default=10.0, ge=1.0)
+    auto_gost_by_camera: bool = True
+    default_gost_class: GostClass = "P4"
+    closed_contour: bool = True
+    contour_label: str = "Закрытый контур · локальный ИИ"
+
+
+class AppSettingsPatch(BaseModel):
+    photo_mode: Optional[Literal["detailed", "fast", "ai"]] = None
+    photo_deadline_seconds: Optional[float] = Field(default=None, ge=1.0)
+    auto_gost_by_camera: Optional[bool] = None
+    default_gost_class: Optional[GostClass] = None
+
+
+class ManagementKpiTrigger(BaseModel):
+    key: str
+    label: str
+    count: int
+    severity: Literal["critical", "warning", "ok", "info"]
+    route: str
+
+
+class ManagementSystemActivity(BaseModel):
+    active_users_online: int
+    ai_load_percent: int
+    ai_status_ru: str
+    queue_pending: int
+    cameras_monitored: int
+    capacity_recommendation_ru: str
+
+
+class ManagementPeriodComparison(BaseModel):
+    current_period_label: str
+    previous_period_label: str
+    burning_share_current_pct: float
+    burning_norm_pct: float
+    outages_current: int
+    outages_previous_ref: int
+    resolved_on_time_current: int
+    resolved_overdue_current: int
+    overdue_open_current: int
+    mttr_hours_current: Optional[float] = None
+    is_previous_simulated: bool = True
+
+
+class ManagementWorkFacts(BaseModel):
+    on_control: int
+    in_progress: int
+    resolved_on_time: int
+    resolved_overdue: int
+    overdue_open: int
+    potential_savings_ref_rub: float
+    disclaimer_ru: str
+
+
+class ManagementDashboard(BaseModel):
+    kpi_triggers: list[ManagementKpiTrigger]
+    system_activity: ManagementSystemActivity
+    period_comparison: ManagementPeriodComparison
+    work_facts: ManagementWorkFacts
+
+
+PhotoIncidentStatus = Literal["notified", "claim", "resolved_on_time", "resolved_overdue", "ok"]
+
+
+class PhotoIncidentItem(BaseModel):
+    id: int
+    street_key: str
+    street_name: str
+    gost_class: GostClass
+    status: PhotoIncidentStatus
+    status_ru: str
+    deadline_seconds: float
+    detected_at: str
+    deadline_at: str
+    last_checked_at: str
+    resolved_at: Optional[str] = None
+    reaction_seconds: Optional[float] = None
+    overdue_seconds: float = 0.0
+    remaining_seconds: float = 0.0
+    checks_count: int = 1
+    notifications_sent: int = 1
+    duplicates_suppressed: int = 0
+    points_affected: int = 1
+    underpayment_rub: float = 0.0
+    penalty_rub: float = 0.0
+    first_verdict_ru: Optional[str] = None
+    last_verdict_ru: Optional[str] = None
+    first_card_url: Optional[str] = None
+    last_card_url: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class PhotoIncidentsSummary(BaseModel):
+    resolved_on_time: int
+    resolved_overdue: int
+    overdue_open: int
+    in_progress: int
+    ok: int
+    total_overdue_seconds: float
+
+
+class PhotoIncidentsResponse(BaseModel):
+    total: int
+    total_underpayment_rub: float
+    total_penalty_rub: float
+    potential_savings_ref_rub: float
+    summary: PhotoIncidentsSummary
+    items: list[PhotoIncidentItem]

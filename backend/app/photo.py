@@ -156,25 +156,21 @@ def _parse_iso(s: str | None) -> dt.datetime:
 
 
 def _calc_fines(overdue_seconds: float, deadline_seconds: float, points: int, cfg: dict[str, Any]) -> tuple[float, float, str]:
-    """Расчёт удержания (ст. 94 44-ФЗ) и пени (ч. 7 ст. 34 44-ФЗ) для отдельного журнала проверок.
-    Если задан короткий тестовый срок (< 1 часа, напр. 10 сек), 1 интервал просрочки приравнивается к 1 суткам
-    с прозрачной пометкой в примечании, чтобы в демо сразу отображались наглядные суммы санкций.
+    """Фиксирует фактическую длительность просрочки для журнала проверок фото.
+    При коротких тестовых интервалах (< 1 ч, напр. 10 с) суммы в рублях НЕ начисляются —
+    фиксируется только фактическое время просрочки. При реальных сроках по ТЗ (>= 1 ч)
+    возвращается справочная оценка возможной экономии для рассмотрения комиссией.
     """
     if overdue_seconds <= 0:
         return 0.0, 0.0, ""
+    if deadline_seconds < 3600.0:
+        return 0.0, 0.0, f"Фактическая просрочка +{_fmt_duration(overdue_seconds)} (ускоренный режим проверки)."
     eco = cfg["economics"]
     c_point_day = float(eco["contract_price_rub"]) / float(eco["n_points_city"]) / float(eco["contract_days"])
     key_rate = float(eco.get("cb_key_rate", 0.16))
     divisor = float(eco.get("penalty_44fz_divisor", 300.0))
-
-    if deadline_seconds < 3600.0:
-        unit = max(1.0, deadline_seconds)
-        overdue_days_eq = max(1, math.ceil(overdue_seconds / unit))
-        note = f"Ускоренный тест (срок {deadline_seconds:.0f} с): просрочка {overdue_seconds:.1f} с → {overdue_days_eq} расч. сут."
-    else:
-        overdue_days_eq = max(1, math.ceil(overdue_seconds / 86400.0))
-        note = f"Просрочка {overdue_days_eq} сут."
-
+    overdue_days_eq = max(1, math.ceil(overdue_seconds / 86400.0))
+    note = f"Фактическая просрочка {_fmt_duration(overdue_seconds)} ({overdue_days_eq} сут.)."
     underpayment = round(overdue_days_eq * max(1, points) * c_point_day, 2)
     penalty = round((1.0 / divisor) * key_rate * underpayment, 2)
     return underpayment, penalty, note
@@ -434,13 +430,20 @@ def export_photo_incidents_xlsx(conn: sqlite3.Connection) -> bytes:
 
     potential_savings = round(tot_u + tot_p, 2)
     ws.append([])
-    ws.append([
-        "",
-        "Справочно: возможная экономия при подтверждении просрочек комиссией (не является начислением штрафа/пени)",
-        "", "", "", "", "", "", "", "",
-        f"до {potential_savings:,.2f} ₽".replace(",", " ").replace(".", ","),
-        "", "", "",
-    ])
+    if potential_savings > 0:
+        ws.append([
+            "",
+            "Справочно: возможная экономия при подтверждении просрочек комиссией (не является начислением штрафа/пени)",
+            "", "", "", "", "", "", "", "",
+            f"до {potential_savings:,.2f} ₽".replace(",", " ").replace(".", ","),
+            "", "", "",
+        ])
+    else:
+        ws.append([
+            "",
+            "Примечание: программа фиксирует факты и длительность просрочки; решение об удержаниях принимается комиссией отдельным документом.",
+            "", "", "", "", "", "", "", "", "", "", "", "",
+        ])
     r_row = ws.max_row
     for idx in range(1, len(headers) + 1):
         c = ws.cell(r_row, idx)
@@ -531,11 +534,18 @@ def export_photo_incidents_docx(conn: sqlite3.Connection) -> bytes:
 
     potential_savings = round(tot_u + tot_p, 2)
     ref_p = doc.add_paragraph()
-    ref_r = ref_p.add_run(
-        f"Справочно: при подтверждении указанных просрочек комиссией ориентировочная возможная экономия "
-        f"может составить до {potential_savings:,.2f} ₽ ".replace(",", " ").replace(".", ",")
-        + "(расчёт справочный, программа не начисляет удержания и пени)."
-    )
+    if potential_savings > 0:
+        ref_txt = (
+            f"Справочно: при подтверждении указанных просрочек комиссией ориентировочная возможная экономия "
+            f"может составить до {potential_savings:,.2f} ₽ ".replace(",", " ").replace(".", ",")
+            + "(расчёт справочный, программа не начисляет удержания и пени)."
+        )
+    else:
+        ref_txt = (
+            "Примечание: в ведомости зафиксированы факты нарушений и длительность просрочки. "
+            "Программа не начисляет удержания и пени автоматически — решение выносится комиссией отдельным документом."
+        )
+    ref_r = ref_p.add_run(ref_txt)
     ref_r.italic = True
     ref_r.font.size = Pt(8.5)
 

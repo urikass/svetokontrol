@@ -324,3 +324,12 @@ CREATE TABLE IF NOT EXISTS photo_incidents (
 );
 
 CREATE INDEX IF NOT EXISTS idx_photo_inc_key ON photo_incidents(street_key, status);
+
+CREATE TABLE IF NOT EXISTS auth_sessions (
+    token        TEXT PRIMARY KEY,
+    username     TEXT NOT NULL,
+    full_name    TEXT NOT NULL,
+    role         TEXT NOT NULL,
+    role_label   TEXT NOT NULL,
+    logged_in_at TEXT NOT NULL
+);

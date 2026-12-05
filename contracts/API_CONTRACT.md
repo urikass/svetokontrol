@@ -210,11 +210,21 @@
 | GET | `/api/v1/lifecycle?status=` | `LifecycleResponse` (stats + items + recheck_log) |
 | POST | `/api/v1/lifecycle/reset` | сброс демо-часов и уведомлений |
 | GET | `/api/v1/stats/reaction` | `ReactionStats` |
-| POST | `/api/v1/check-photo` | multipart `file`, `gost_class`, `mode` (ai/fast), `use_gigachat` → `PhotoCheckResponse` + `card_url` |
+| POST | `/api/v1/check-photo` | multipart `file`, опционально `mode` (`detailed`/`fast`), `gost_class`, `deadline_seconds`, `street_name` → `PhotoCheckResponse` + `card_url` + `incident_record` |
+| GET | `/api/v1/photo-incidents` | `PhotoIncidentsResponse` (отдельный журнал проверенных фото, автозакрытие ДО→ПОСЛЕ, фактическая просрочка) |
+| DELETE | `/api/v1/photo-incidents` / `/{id}` | очистить журнал фото / удалить одну запись |
+| GET | `/api/v1/photo-incidents/export?format=xlsx|docx` | ведомость фактов по проверенным фото (DOCX с фото ДО/ПОСЛЕ или XLSX) |
+| GET / PUT | `/api/v1/settings` | глобальные настройки проверки (`photo_mode`, `photo_deadline_seconds`, `auto_gost_by_camera`, `default_gost_class`, `closed_contour`) |
+| POST | `/api/v1/auth/login` | `{username, password}` → `{token, user}` (сессия хранится в SQLite `auth_sessions`) |
+| POST | `/api/v1/auth/logout` | закрыть сессию по Bearer-токену |
+| GET | `/api/v1/auth/me` | текущий вошедший пользователь по Bearer-токену |
+| GET | `/api/v1/auth/demo-accounts` | список учётных записей закрытого контура (без паролей) |
+| GET | `/api/v1/dashboard` | синоним `/api/v1/overview`, включает блок `management` (`kpi_triggers`, `system_activity`, `period_comparison`, `work_facts`) и статус `closed_contour` |
 | GET | `/api/v1/checks/{name}`, `/api/v1/tests/{name}` | карточки проверок / my_tests |
-| GET | `/api/v1/health` | `{ai_available, gigachat_available}` |
+| GET | `/api/v1/health` | `{ok, ai_available, ai_busy, closed_contour, contour_label, gigachat_available}` |
 
 Уникальность уведомлений гарантирована индексом `notifications(incident_id, kind)`.
+В режиме закрытого контура (`security.closed_contour = true`) внешние облачные API (включая GigaChat) отключены (`gigachat_available = false`). Отчёты DOCX/XLSX формируются строго по фактам исполнения работ и часам просрочки (возможная экономия указывается отдельной справочной строкой; программа не начисляет штрафы и пени).
 
 ---
 
