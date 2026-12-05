@@ -56,7 +56,12 @@ def _safe(name: str) -> str:
 def _normalize_street(filename: str, street_name: str | None) -> tuple[str, str]:
     raw = (street_name or "").strip()
     if not raw:
-        raw = pathlib.Path(filename).stem.strip() or "Без названия"
+        stem = pathlib.Path(filename).stem.strip() or "Без названия"
+        # Автоматически отрезаем хвост даты/времени в именах кадров камер БГ
+        # (напр. POBEDI32#3_2026_10_31_15_09_40 -> POBEDI32#3), чтобы кадры одной камеры матчились сами!
+        cleaned = re.sub(r"[\s_\-]+20\d{2}[\s_\-]?\d{2}[\s_\-]?\d{2}(?:[\s_\-]?\d{2}){0,3}$", "", stem)
+        cleaned = re.sub(r"\s*\(\d+\)$", "", cleaned).strip(" _-")
+        raw = cleaned or stem
     key = re.sub(r"[\s_\-]+", " ", raw.lower()).strip()
     return key, raw
 
