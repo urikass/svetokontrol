@@ -100,6 +100,7 @@ def run_full_ai_audit(
         gost_class=gost_class,
         roi_mask=clean_mask,
         regime_override=final_regime,
+        mask_source=mask.source,
     )
 
     return FullAiAudit(
@@ -180,7 +181,7 @@ def render_ai_diagnostic_card(
     f_sub = _load_font(14, bold=False)
     f_small = _load_font(13, bold=False)
 
-    is_ok = res.verdict_code in ("ok_lit", "ir_ok_lights_working", "day")
+    is_ok = res.verdict_code in ("ok_lit", "ir_ok_lights_working", "day", "lawn_skip_need_day_mask")
     badge_bg = (22, 101, 52) if is_ok else (185, 28, 28)
 
     short_site = site_name if len(site_name) <= 22 else site_name[:21] + "…"

@@ -130,7 +130,7 @@ dark_pixel_ratio = 0.40
 emin_percentile = 5.0
 blob_y_min = 0.94
 blob_area_min_px = 20
-blob_area_max_px = 5000
+blob_area_max_px = 35000
 blob_circularity_min = 0.30
 fallback_bottom_fraction = 0.55
 

@@ -190,13 +190,13 @@ def build_median_composite(frames_bgr: list[np.ndarray]) -> tuple[np.ndarray, in
 def _osd_exclusion_mask(h: int, w: int) -> np.ndarray:
     """Маска, исключающая углы со штампами OSD (чтобы белый текст даты не считался фонарём)."""
     mask = np.ones((h, w), dtype=np.uint8)
-    # Верхний левый/правый и нижний левый/правый углы (полоса 9% высоты)
-    top_h = int(h * 0.09)
-    bot_y = int(h * 0.91)
-    mask[:top_h, : int(w * 0.48)] = 0
-    mask[:top_h, int(w * 0.65) :] = 0
-    mask[bot_y:, : int(w * 0.48)] = 0
-    mask[bot_y:, int(w * 0.65) :] = 0
+    # Компактные углы для OSD (не перекрываем центр верха, где бывают уличные фонари!)
+    top_h = int(h * 0.07)
+    bot_y = int(h * 0.92)
+    mask[:top_h, : int(w * 0.36)] = 0
+    mask[:top_h, int(w * 0.72) :] = 0
+    mask[bot_y:, : int(w * 0.36)] = 0
+    mask[bot_y:, int(w * 0.72) :] = 0
     return mask
 
 
@@ -260,7 +260,7 @@ def estimate_sensor_noise(bgr: np.ndarray, roi_mask: np.ndarray) -> float:
     kernel = np.array([[1, -2, 1], [-2, 4, -2], [1, -2, 1]], dtype=np.float32)
     conv = np.abs(cv2.filter2D(gray, cv2.CV_32F, kernel))
 
-    # Берём только гладкие участки внутри ROI (нижние 35% по градиенту), чтобы не путать текстуру плитки с шумом
+    # Берём только самые гладкие участки внутри ROI (нижние 20% по градиенту), чтобы не путать текстуру травы/плитки с шумом
     gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
     gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
     grad = np.hypot(gx, gy)
@@ -269,7 +269,7 @@ def estimate_sensor_noise(bgr: np.ndarray, roi_mask: np.ndarray) -> float:
     if int(roi_bool.sum()) < 100:
         return 0.0
     grad_vals = grad[roi_bool]
-    thr = float(np.percentile(grad_vals, 35))
+    thr = float(np.percentile(grad_vals, 20))
     smooth = roi_bool & (grad <= max(thr, 1.0))
     if int(smooth.sum()) < 50:
         smooth = roi_bool
@@ -293,6 +293,7 @@ def analyze_lighting(
     polygon_norm: list[list[float]] | None = None,
     roi_mask: np.ndarray | None = None,
     regime_override: str | None = None,
+    mask_source: str = "segformer",
 ) -> LightingResult:
     """Полный анализ освещённости зоны на ночном кадре (цветном или ИК).
     Если передан roi_mask (например, от нейросети SegFormer без крыш и машин),
@@ -323,28 +324,32 @@ def analyze_lighting(
     blobs = detect_lamp_blobs(y_srgb, cfg)
 
     # Защита от ДОЖДЯ / мокрого асфальта (зеркальные блики фонарей на мокрой дороге
-    # завышают среднюю яркость и роняют U0, создавая ложные инциденты!)
-    p5, p50, p90, p95 = (
-        [float(v) for v in np.percentile(vals, [5, 50, 90, 95])] if vals.size else [0.0, 0.0, 0.0, 0.0]
+    # завышают среднюю яркость и роняют U0 — работает даже если столбы выше верхнего края кадра!)
+    p5, p10, p50, p85, p90, p95 = (
+        [float(v) for v in np.percentile(vals, [5, 10, 50, 85, 90, 95])]
+        if vals.size
+        else [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     )
     wet_glare_ratio = p95 / max(p50, 1e-4)
-    specular_share = float(np.mean(vals > 0.40)) if vals.size else 0.0
+    specular_share = float(np.mean(vals > 0.35)) if vals.size else 0.0
+    # Фильтр мокрого асфальта срабатывает на реально освещённых дорогах (p50 >= 0.045),
+    # чтобы не маскировать по-настоящему тёмные дворы/площади с одним ярким углом
     is_wet_asphalt = (
         effective_regime != "day"
-        and len(blobs) >= 1
-        and wet_glare_ratio >= 6.5
-        and specular_share >= 0.015
-        and p50 >= 0.012
+        and wet_glare_ratio >= 5.0
+        and specular_share >= 0.025
+        and p50 >= 0.045
     )
 
-    # При мокром асфальте используем усечённое среднее (отбрасываем верхние 10% зеркальных бликов)
+    # При мокром асфальте отбрасываем верхние 15% зеркальных бликов и берём устойчивый p10 вместо краевой тени p5
     if is_wet_asphalt and vals.size >= 100:
-        trimmed = vals[vals <= p90]
+        trimmed = vals[vals <= p85]
         e_mean = float(np.mean(trimmed)) if trimmed.size else float(np.mean(vals))
+        e_min = p10
     else:
         e_mean = float(np.mean(vals)) if vals.size else 0.0
+        e_min = p5
 
-    e_min = p5
     u0_img = float(np.clip(e_min / max(e_mean, 1e-6), 0.0, 1.0))
     dark_share = float(np.mean(vals < (m_cfg["dark_pixel_ratio"] * e_mean))) if vals.size else 1.0
 
@@ -371,12 +376,12 @@ def analyze_lighting(
         elif len(blobs) >= 1 and far_black_share < 0.40 and u0_img >= u0_norm * 0.75:
             ir_has_working_lights = True
 
-    # 2) Признак «ровной темноты без фонарей» (0 опор в ракурсе + темнота или высокий цифровой шум)
+    # 2) Признак «ровной темноты без фонарей» (0 опор + реально темно; текстуру травы при светлом дальнем плане не считаем шумом темноты!)
     flat_zero_light = (
         len(blobs) == 0
         and (
             (e_mean < 0.022)
-            or (e_mean < 0.05 and noise_sigma >= 2.2)
+            or (e_mean < 0.045 and noise_sigma >= 2.4 and far_black_share >= 0.35)
             or (far_black_share >= 0.55 and e_mean < 0.045)
         )
     )
@@ -393,10 +398,19 @@ def analyze_lighting(
     d_frame = float(np.clip(d_base, 0.0, 1.0))
 
     # 4) Человекочитаемый вердикт для жюри и дашборда
+    frame_p85 = float(np.percentile(lin_l[int(h * 0.12) : int(h * 0.92), :], 85))
     if effective_regime == "day":
         verdict_code = "day"
         verdict_ru = "Дневной кадр (ночной аудит не применяется)"
         explanation_ru = "На кадре дневное естественное освещение."
+    elif mask_source == "lawn_park_scene" and far_black_share < 0.28 and (len(blobs) >= 1 or frame_p85 >= 0.18):
+        verdict_code = "lawn_skip_need_day_mask"
+        verdict_ru = "ПРОПУСК: в кадре газон/парк (нужна дневная маска дорожки)"
+        explanation_ru = (
+            f"Газон и растительность исключены из тревог (чернота вдали всего {far_black_share*100:.0f}%, "
+            f"видимых опор: {len(blobs)}). Для оценки парковой дорожки нужен дневной эталон зоны."
+        )
+        d_frame = round(min(d_frame, 0.25), 4)
     elif effective_is_ir and ir_has_working_lights:
         verdict_code = "ir_ok_lights_working"
         verdict_ru = "ИК перепроверен: фонари ГОРЯТ (норма)"

@@ -16,11 +16,19 @@ from PIL import Image
 
 
 # Индексы классов ADE20K (0-based в nvidia/segformer-b0-finetuned-ade-512-512)
+ADE_BUILDING = 1
+ADE_SKY = 2
 ADE_FLOOR = 3
+ADE_TREE = 4
 ADE_ROAD = 6
+ADE_GRASS = 9
 ADE_SIDEWALK = 11
+ADE_EARTH = 13
+ADE_PLANT = 17
 ADE_PATH = 52
 ADE_GROUND_CLASSES = (ADE_FLOOR, ADE_ROAD, ADE_SIDEWALK, ADE_PATH)
+ADE_VEGETATION_CLASSES = (ADE_TREE, ADE_GRASS, ADE_EARTH, ADE_PLANT)
+ADE_NON_WALKABLE_CLASSES = (ADE_BUILDING, ADE_SKY, ADE_TREE, ADE_GRASS, ADE_EARTH, ADE_PLANT)
 ADE_VEHICLE_CLASSES = (20, 80, 83, 102)  # car, bus, truck, van
 
 
@@ -69,8 +77,8 @@ def segment_walkable_surface(bgr: np.ndarray, min_coverage: float = 0.18) -> Mas
         pred = up.argmax(dim=1)[0].cpu().numpy()
 
     ground = np.isin(pred, ADE_GROUND_CLASSES).astype(np.uint8)
-    # Исключаем верхние 20% кадра (небо/крыши) и нижние 5% (полоса OSD)
-    ground[: int(h * 0.20), :] = 0
+    # Исключаем верхние 12% кадра (небо/крыши) и нижние 5% (полоса OSD)
+    ground[: int(h * 0.12), :] = 0
     ground[int(h * 0.95) :, :] = 0
 
     # Морфологическая очистка мелких шумовых пятен и заделка внутренних дыр
@@ -88,22 +96,32 @@ def segment_walkable_surface(bgr: np.ndarray, min_coverage: float = 0.18) -> Mas
             cleaned[lbl_map == i] = 1
     ground = cleaned
 
+    veg_mask = np.isin(pred, ADE_VEGETATION_CLASSES)
+    # Дополнительно отсекаем зелёный газон по HSV (на цветных кадрах трава не должна сканироваться!)
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    green_lawn = (hsv[:, :, 0] >= 28) & (hsv[:, :, 0] <= 95) & (hsv[:, :, 1] >= 48) & (hsv[:, :, 2] >= 20)
+    non_walkable = np.isin(pred, ADE_NON_WALKABLE_CLASSES) | green_lawn
+
     cov = float(ground.mean())
+    veg_share = float((veg_mask | green_lawn).mean())
     class_shares = {
         "road": round(float((pred == ADE_ROAD).mean()), 4),
         "sidewalk": round(float((pred == ADE_SIDEWALK).mean()), 4),
         "path": round(float((pred == ADE_PATH).mean()), 4),
         "floor_pavement": round(float((pred == ADE_FLOOR).mean()), 4),
+        "vegetation_lawn": round(veg_share, 4),
     }
 
     if cov < min_coverage:
-        # На глухой темноте (без дневного кадра) SegFormer цепляется только за белую разметку —
-        # вместо рваных «червяков» используем ровную базовую зону покрытия в нижней части кадра
+        # Никогда не строим «дырявые кляксы» поверх газона!
+        # Если SegFormer/HSV видит газон и деревья (>=14% кадра), честно помечаем кадр как парковый/газонный
+        # (нужен дневной снимок или ручной полигон дорожки), иначе — ровная базовая зона внизу кадра.
         fb = np.zeros((h, w), dtype=np.uint8)
         fb[int(h * 0.45) : int(h * 0.94), int(w * 0.03) : int(w * 0.97)] = 1
+        src = "lawn_park_scene" if veg_share >= 0.14 else "fallback_no_day_frame"
         return MaskResult(
             ground_mask=fb,
-            source="fallback_no_day_frame",
+            source=src,
             coverage_share=round(float(fb.mean()), 4),
             class_shares=class_shares,
         )

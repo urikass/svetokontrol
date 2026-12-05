@@ -17,7 +17,7 @@ export default function Incidents() {
         ))}
         <span className="ml-auto text-sm text-slate-400">найдено: {data?.total ?? "…"}</span>
       </div>
-      {type === "lamp_outage" && <Note>Отказ определён по одному кадру архива (разовый снимок) — это «подозрение». Длительность и ход ремонта в пилоте моделируются, в боевом режиме подтверждаются перепроверкой камеры каждые 2 ч ночью.</Note>}
+      {type === "lamp_outage" && <Note>Отказ определён по одному кадру архива (разовый снимок) — это «подозрение». Длительность и ход ремонта в пилоте моделируются, в боевом режиме подтверждаются серией кадров (фильтр фар/вспышек) и повторной проверкой следующим вечером.</Note>}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {data?.items.map((i) => (
           <button key={i.id} onClick={() => open(i.id)} className="overflow-hidden rounded-xl border border-slate-800 bg-slate-900/70 text-left transition hover:border-amber-400/60">

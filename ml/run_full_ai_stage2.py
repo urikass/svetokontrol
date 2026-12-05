@@ -293,6 +293,7 @@ def run_stage2(samples_per_camera: int = 5) -> dict[str, Any]:
             gost_class=item["cam"]["gost_class"],
             roi_mask=clean_mask,
             regime_override=item["final_regime"],
+            mask_source=clean_mask_res.source,
         )
         item["mask"] = clean_mask_res
         item["traffic"] = rep_traffic or TrafficResult(0, 0)
