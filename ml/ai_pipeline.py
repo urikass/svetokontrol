@@ -77,7 +77,7 @@ def run_full_ai_audit(
     """Прогоняет один кадр через все 4 нейросети + физику освещённости."""
     qc = check_frame_qc(bgr, file_size, cfg)
     osd = read_osd_from_bgr(osd_bgr if osd_bgr is not None else bgr, cfg)
-    scene = classify_scene_clip(bgr)
+    scene = classify_scene_clip(bgr, is_ir=qc.is_ir)
     final_regime, regime_reason = _resolve_regime(qc, osd, scene)
 
     # Сегментация тротуара/дороги нейросетью SegFormer
@@ -102,6 +102,21 @@ def run_full_ai_audit(
         regime_override=final_regime,
         mask_source=mask.source,
     )
+
+    # Предфильтр пригодности камеры: при паутине/мутном куполе/ветках перед объективом
+    # НЕ обвиняем подрядчика по свету — отправляем камеру в ведомость ТО АПК «Безопасный город»!
+    if final_regime in ("night_color", "night_ir") and scene.lens_fault_code:
+        if scene.lens_fault_code not in qc.fault_flags:
+            qc.fault_flags.append(scene.lens_fault_code)
+        lighting.verdict_code = "camera_fault"
+        lighting.verdict_ru = f"ТО КАМЕРЫ (АПК «БГ»): {scene.lens_fault_ru}"
+        lighting.explanation_ru = (
+            "Контроль освещения невозможен из-за загрязнения/перекрытия объектива. "
+            "Камера исключена из оценки света и направлена в ведомость обслуживания АПК «Безопасный город»."
+        )
+        lighting.d_frame = 0.0
+        lighting.extra["camera_fault_code"] = scene.lens_fault_code
+        lighting.extra["camera_fault_ru"] = scene.lens_fault_ru
 
     return FullAiAudit(
         qc=qc,
@@ -182,7 +197,10 @@ def render_ai_diagnostic_card(
     f_small = _load_font(13, bold=False)
 
     is_ok = res.verdict_code in ("ok_lit", "ir_ok_lights_working", "day", "lawn_skip_need_day_mask")
-    badge_bg = (22, 101, 52) if is_ok else (185, 28, 28)
+    if res.verdict_code == "camera_fault":
+        badge_bg = (180, 83, 9)  # янтарный: заявка на ТО камеры АПК «БГ», не подрядчик по свету
+    else:
+        badge_bg = (22, 101, 52) if is_ok else (185, 28, 28)
 
     short_site = site_name if len(site_name) <= 22 else site_name[:21] + "…"
     draw.text((pad, 12), f"{cam_id} | {short_site} | ГОСТ {gost_class} [AI]", fill=(241, 245, 249), font=f_bold)

@@ -220,6 +220,8 @@
 | GET | `/api/v1/auth/me` | текущий вошедший пользователь по Bearer-токену |
 | GET | `/api/v1/auth/demo-accounts` | список учётных записей закрытого контура (без паролей) |
 | GET | `/api/v1/dashboard` | синоним `/api/v1/overview`, включает блок `management` (`kpi_triggers`, `system_activity`, `period_comparison`, `work_facts`) и статус `closed_contour` |
+| GET | `/api/v1/camera-maintenance` | реестр камер с загрязнением/паутиной/перекрытием ветками для службы ТО АПК «Безопасный город» (`camera_fault`) |
+| GET | `/api/v1/camera-maintenance/export?format=docx|xlsx` | ведомость ТО камер для службы эксплуатации АПК «БГ» (DOCX с фото + XLSX) |
 | GET | `/api/v1/checks/{name}`, `/api/v1/tests/{name}` | карточки проверок / my_tests |
 | GET | `/api/v1/health` | `{ok, ai_available, ai_busy, closed_contour, contour_label, gigachat_available}` |
 

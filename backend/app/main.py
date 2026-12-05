@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .db import PROJECT_ROOT, connect, get_cfg, get_conn, migrate, path_from_cfg
-from . import acts as actsmod, gigachat, lifecycle, photo, tz as tzmod
+from . import acts as actsmod, gigachat, lifecycle, maintenance, photo, tz as tzmod
 from .schemas import ActGenerateRequest, CameraPatchRequest, IncidentPatchRequest, ZoneUpdateRequest
 
 from ml.economics import compute_economics_summary
@@ -239,6 +239,7 @@ def overview(conn: sqlite3.Connection = Depends(get_conn)) -> dict[str, Any]:
     inc_by_type = q("SELECT incident_type, COUNT(*) FROM incidents WHERE status != 'dismissed' GROUP BY 1")
     lamp_outages = int(inc_by_type.get("lamp_outage", 0))
     chronic_dark = int(inc_by_type.get("chronic_dark", 0))
+    camera_faults = int(inc_by_type.get("camera_fault", 0))
 
     # Загрузка ИИ и активность операторов для руководителя (понятным бизнес-языком, без CPU/GPU)
     ai_busy = photo.is_busy()
@@ -279,6 +280,13 @@ def overview(conn: sqlite3.Connection = Depends(get_conn)) -> dict[str, Any]:
                 "count": chronic_dark,
                 "severity": "info",
                 "route": "/incidents?incident_type=chronic_dark",
+            },
+            {
+                "key": "camera_fault",
+                "label": "Камеры на ТО (АПК «БГ»)",
+                "count": camera_faults,
+                "severity": "warning" if camera_faults > 0 else "ok",
+                "route": "/incidents?incident_type=camera_fault",
             },
         ],
         "system_activity": {
@@ -753,6 +761,37 @@ def photo_incidents_export(format: str = "xlsx", conn: sqlite3.Connection = Depe
         content=raw,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": 'attachment; filename="svetokontrol_photo_report.xlsx"'},
+    )
+
+
+# ---------- 8. Ведомость ТО камер (АПК «Безопасный город») ----------
+
+@app.get(f"{API}/camera-maintenance")
+def camera_maintenance_list(conn: sqlite3.Connection = Depends(get_conn)) -> dict[str, Any]:
+    items = maintenance.list_camera_faults(conn)
+    return {
+        "total": len(items),
+        "recipient": "Служба эксплуатации камер АПК «Безопасный город»",
+        "docx_url": f"{API}/camera-maintenance/export?format=docx",
+        "xlsx_url": f"{API}/camera-maintenance/export?format=xlsx",
+        "items": items,
+    }
+
+
+@app.get(f"{API}/camera-maintenance/export")
+def camera_maintenance_export(format: str = "xlsx", conn: sqlite3.Connection = Depends(get_conn)) -> Response:
+    if format == "docx":
+        raw = maintenance.export_maintenance_docx(conn)
+        return Response(
+            content=raw,
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            headers={"Content-Disposition": 'attachment; filename="svetokontrol_camera_maintenance.docx"'},
+        )
+    raw = maintenance.export_maintenance_xlsx(conn)
+    return Response(
+        content=raw,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="svetokontrol_camera_maintenance.xlsx"'},
     )
 
 

@@ -92,9 +92,11 @@ def _collect(conn: sqlite3.Connection, req: dict[str, Any]) -> dict[str, Any]:
                LEFT JOIN sites s ON s.site_code = i.site_code
                WHERE i.incident_type = 'chronic_dark' AND i.jurisdiction = ? AND i.status != 'dismissed'
                ORDER BY i.risk_score DESC""", (jur,))]
+    from . import maintenance as maint_mod
+    cam_faults = maint_mod.list_camera_faults(conn)
     stats = lifecycle.reaction_stats(conn)
     _, rules = tzmod.active_rules(conn)
-    return {"rows": rows, "dark": dark, "stats": stats, "rules": rules}
+    return {"rows": rows, "dark": dark, "cam_faults": cam_faults, "stats": stats, "rules": rules}
 
 
 def generate(conn: sqlite3.Connection, req: dict[str, Any]) -> dict[str, Any]:
@@ -281,6 +283,17 @@ def _write_docx(path: pathlib.Path, act_number: str, req: dict[str, Any], data: 
             for j, v in enumerate([str(i), r.get("camera_id") or r["camera_key"], r.get("site") or "", f"{r['risk_score']:.1f}", r["summary"][:120]]):
                 _cell(c[j], v, False, 7)
 
+    if data.get("cam_faults"):
+        doc.add_heading("5. Приложение: камеры, исключённые из контроля света (заявка на ТО в АПК «Безопасный город»)", level=2)
+        t = doc.add_table(rows=1, cols=4)
+        t.style = "Light Grid Accent 1"
+        for i, h in enumerate(["№", "Камера", "Площадка", "Выявленный дефект / рекомендация ТО"]):
+            _cell(t.rows[0].cells[i], h, True, 8)
+        for i, cf in enumerate(data["cam_faults"], 1):
+            c = t.add_row().cells
+            for j, v in enumerate([str(i), cf["camera_id"], cf["site_display_name"], f"{cf['fault_ru']} ({cf['recommended_action_ru']})"]):
+                _cell(c[j], v, False, 7)
+
     doc.add_heading("Нормативная база алгоритма и порядок рассмотрения", level=2)
     for line in [
         "ГОСТ Р 55706-2023 и СП 52.13330 (табл. 7.21) — нормативы равномерности наружного освещения проезжей части и тротуаров (U0).",
@@ -364,6 +377,16 @@ def _write_xlsx(path: pathlib.Path, act_number: str, req: dict[str, Any], data: 
         d.append([i, r.get("camera_id") or r["camera_key"], r.get("site"), r["risk_score"], r["d_value"], r["u0_value"], r["traffic_value"], r["summary"]])
     for col, w in zip("ABCDEFGH", [6, 20, 34, 9, 8, 8, 9, 80]):
         d.column_dimensions[col].width = w
+
+    if data.get("cam_faults"):
+        cm = wb.create_sheet("ТО камер (АПК БГ)")
+        cm.append(["№", "Камера", "Площадка", "Дефект объектива", "Рекомендуемые работы ТО"])
+        for c in cm[1]:
+            c.font = Font(bold=True)
+        for i, cf in enumerate(data["cam_faults"], 1):
+            cm.append([i, cf["camera_id"], cf["site_display_name"], cf["fault_ru"], cf["recommended_action_ru"]])
+        for col, w in zip("ABCDE", [6, 22, 28, 42, 48]):
+            cm.column_dimensions[col].width = w
 
     t = wb.create_sheet("Правила ТЗ")
     for k, v in data["rules"].items():

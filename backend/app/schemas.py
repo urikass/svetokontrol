@@ -525,3 +525,30 @@ class PhotoIncidentsResponse(BaseModel):
     potential_savings_ref_rub: float
     summary: PhotoIncidentsSummary
     items: list[PhotoIncidentItem]
+
+
+class CameraMaintenanceItem(BaseModel):
+    id: int
+    camera_key: str
+    camera_id: str
+    site_code: str
+    site_display_name: str
+    status: IncidentStatus
+    severity: Severity
+    fault_code: str
+    fault_ru: str
+    recommended_action_ru: str
+    is_ir: bool
+    metrics: dict[str, Any] = Field(default_factory=dict)
+    frame_id: Optional[int] = None
+    image_url: Optional[str] = None
+    evidence_url: Optional[str] = None
+    created_at: str
+
+
+class CameraMaintenanceResponse(BaseModel):
+    total: int
+    recipient: str
+    docx_url: str
+    xlsx_url: str
+    items: list[CameraMaintenanceItem]

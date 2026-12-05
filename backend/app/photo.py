@@ -28,7 +28,7 @@ _LOCK = threading.Lock()
 _BUSY = False
 _AI_OK: bool | None = None
 
-OK_VERDICTS = {"day", "ok_lit", "ir_ok_lights_working", "lawn_skip_need_day_mask"}
+OK_VERDICTS = {"day", "ok_lit", "ir_ok_lights_working", "lawn_skip_need_day_mask", "camera_fault"}
 
 PHOTO_STATUS_RU = {
     "notified": "В работе (срок идёт)",
@@ -663,6 +663,14 @@ def check(
     result["id"] = cur.lastrowid
 
     # Обновляем отдельную таблицу photo_incidents (живой цикл ДО/ПОСЛЕ и ведомость фактов)
+    if res.verdict_code == "camera_fault":
+        result["incident_record"] = None
+        result["incident_action_ru"] = (
+            f"ЗАЯВКА НА ТО КАМЕРЫ (АПК «БГ»): «{display_street}» — {res.verdict_ru}. "
+            f"Оценка освещения пропущена, подрядчик по свету не уведомляется."
+        )
+        return result
+
     is_lit = (res.verdict_code in OK_VERDICTS) or gc_says_ok
     inc_item, inc_action = _update_photo_incident(
         conn=conn,
